@@ -54,14 +54,13 @@ Each notebook starts with **what it does, its inputs and its outputs**, and save
 | 06 | `06_model_training_cross_validation` | 9-model ladder × 5 tasks as Spark ML Pipelines, player-grouped 5-fold CV | `06_cv_*.csv`, `models/` |
 | 07 | `07_model_evaluation_and_comparison` | test metrics, bootstrap CIs, trait effects vs benchmark, sensitivity | `07_*.csv`, `07_*.png` |
 | 07b | `07b_player_level_getoff` | player-level view: Combine drills vs a DL's average get-off (correlations, alignment check, linear regression, repeated CV, 2025-class test, link to the snap-level results) | `07b_*.csv`, `07b_*.png` |
-| 07c | `07c_getoff_pressure_model` | does faster get-off lead to more pressure? Three logistic regressions (context, get-off, both), AUROC / average precision / Brier, F1-threshold confusion matrices, paired player-bootstrap CI, odds ratio, context-adjusted curves for edge vs interior | `07c_*.csv`, `07c_*.png` |
-| 07d | `07d_pass_rush_drill_getoff` | Combine pass-rush drill tracking (time and speed at 5 / 10 yards, peak acceleration) vs a DL's average get-off: attempt quality checks, player-level linear models and elastic net | `07d_*.csv`, `07d_*.png` |
+| 07c | `07c_getoff_pressure_model` | Weston's analysis: does faster get-off lead to more pressure? Three logistic regressions (context, get-off, both), AUROC / average precision / Brier, F1-threshold confusion matrices, player-bootstrap CI, odds ratio, context-adjusted curves for edge vs interior | `07c_*.csv`, `07c_*.png` |
 | 08 | `08_tracking_animations` | MP4s of every trait metric on real drills and NFL snaps | `animations/` |
 | 09 | `09_spark_workflow_diagrams` | flowchart, Spark on Rivanna, stages / shuffles, ML pipeline + CV | `09_*.png` |
 | 10 | `10_spark_performance_evaluation` | 11 benchmarks of the Spark choices taught in DS 5110 | `10_*.csv`, `10_*.png` |
 | 11 | `11_full_field_play_viewer` | whole plays on a full field with OL / DL stats live (HTML + MP4) | `play_viewer/`, `animations/field_*` |
 
-Steps 07b–07d and 08–11 only need 01–05 (07b and 09 also read 06–07 results when present), so they can be re-run on their own.
+Steps 07b, 07c and 08–11 only need 01–05 (07b and 09 also read 06–07 results when present), so they can be re-run on their own.
 
 ## Run it
 
@@ -112,8 +111,10 @@ Raw data is read from `/standard/ds7200-apt4c/DS5110_Fall26_Group3/data` and the
 | Who | Computing ID | Contributed |
 | --- | --- | --- |
 | Faizan Khan | xdy6sg | pipeline design and integration (01–11), Rivanna runs, Spark performance evaluation, report and repo |
-| Isaac Marr | iam8bu | data loading with explicit schemas; whole-release EDA and the get-off idea (02 §6, 07b start); pass-rush drill analysis (07d); led report writing |
-| Jarmarr Washington | sek8rf | player-level get-off analysis: correlations, imputation, Spark ML regression (07b §2–3) |
+| Isaac Marr | iam8bu | data loading with explicit schemas; whole-release EDA and the get-off idea (02 §6, 07b start); pass-rush drill EDA and get-off regression (`pipeline/01_eda_pass_rush_get_off`, `02_modeling_get_off_regression`); led report writing |
+| Jarmarr Washington | sek8rf | player-level get-off analysis: correlations, imputation, Spark ML regression (`pipeline/JW.ipynb`, built into 07b §2–3) |
 | Weston Williams | cyw8tw | get-off vs. pressure analysis (07c); modeling slides |
+
+**Team notebooks kept as written** (in `pipeline/`, with their original outputs; they read each author's own copy of the data and are not part of the Slurm run): `Data Loading.ipynb` and `EDA.ipynb` (Isaac, first loading and whole-release EDA, built into 01 and 02 §6), `01_eda_pass_rush_get_off.ipynb` and `02_modeling_get_off_regression.ipynb` (Isaac, pass-rush drill tracking vs. DL get-off), `JW.ipynb` (Jarmarr, player-level get-off, built into 07b), `07c_getoff_pressure_model.ipynb` (Weston).
 
 Everyone works in the same `pipeline/` notebooks. New analyses are added as a section of the step they belong to, or as a lettered step (like 07b), so the numbered order still runs end to end.

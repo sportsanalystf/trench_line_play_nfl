@@ -3,7 +3,7 @@
 # run_pipeline.slurm -- run the pipeline notebooks on UVA Rivanna (batch job).
 #
 # Run from the repo root:
-#   sbatch slurm/run_pipeline.slurm               # all steps 01-11 (incl. 07b-07d)
+#   sbatch slurm/run_pipeline.slurm               # all steps 01-11 (incl. 07b, 07c)
 #   sbatch slurm/run_pipeline.slurm 08 09 10 11   # only these steps (by number)
 #   sbatch slurm/run_pipeline.slurm 02 07b        # one or more steps
 #
@@ -43,7 +43,7 @@ python -c "import pyspark, sys; print('pyspark', pyspark.__version__, sys.execut
 
 ALL=(01_data_ingest_and_cleaning 02_eda_data_dictionary_and_quality 03_combine_trait_features
      04_ingame_movement_and_run_attribution 05_dataset_preparation_and_splitting
-     06_model_training_cross_validation 07_model_evaluation_and_comparison 07b_player_level_getoff 07c_getoff_pressure_model 07d_pass_rush_drill_getoff 08_tracking_animations
+     06_model_training_cross_validation 07_model_evaluation_and_comparison 07b_player_level_getoff 07c_getoff_pressure_model 08_tracking_animations
      09_spark_workflow_diagrams 10_spark_performance_evaluation 11_full_field_play_viewer)
 if [ $# -eq 0 ]; then STEPS=("${ALL[@]}"); else
   STEPS=(); for n in "$@"; do for nb in "${ALL[@]}"; do [[ $nb == ${n}_* ]] && STEPS+=("$nb"); done; done
