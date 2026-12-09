@@ -31,3 +31,14 @@ __pycache__/
 .vscode/
 .idea/
 *.zip
+
+# LaTeX build files (keep main.pdf)
+docs/paper/*.aux
+docs/paper/*.log
+docs/paper/*.fls
+docs/paper/*.fdb_latexmk
+docs/paper/*.out
+docs/paper/*.blg
+docs/paper/*.bbl
+docs/paper/*.synctex.gz
+docs/paper/build.log

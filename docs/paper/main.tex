@@ -1,0 +1,291 @@
+% DS 5110 Big Data Systems, Group 3: final project report (CVPR style).
+% Build: latexmk -pdf main.tex  (figures/ and cvpr.sty sit next to this file)
+\documentclass[10pt,twocolumn,letterpaper]{article}
+\usepackage[pagenumbers]{cvpr}
+\usepackage{graphicx}
+\graphicspath{{figures/}}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{float}
+\usepackage{balance}
+\usepackage{amsmath,amssymb}
+\usepackage{microtype}
+\usepackage{xcolor}
+\definecolor{cvprblue}{rgb}{0.21,0.49,0.74}
+\usepackage[breaklinks,colorlinks,allcolors=cvprblue]{hyperref}
+\def\confName{DS 5110}
+\def\confYear{2026}
+
+\title{Trench Warfare: Do Combine Movement Traits Predict NFL Line Play?}
+\author{Faizan Khan\quad Isaac Marr\quad Jarmarr Washington\quad Weston Williams\\
+School of Data Science, University of Virginia\\
+DS 5110 Big Data Systems, Group 3\quad$\cdot$\quad December 2026}
+
+\raggedbottom
+\setcounter{dbltopnumber}{3}\renewcommand{\dbltopfraction}{0.8}
+\begin{document}
+\maketitle
+
+\begin{abstract}
+The National Football League (NFL) Combine provides standardized measures of athletic performance that inform player evaluations and draft decisions. This study investigated whether first-step quickness, lateral agility, and burst, derived from high-frequency Combine tracking data, improve predictions of offensive and defensive line performance beyond traditional Combine measurements and game context. Using data from the 2027 NFL Big Data Bowl, we evaluated 239 offensive and defensive linemen across the 2023--2025 draft classes, with the 2025 draft class reserved for independent testing to assess model generalizability. We looked at five response variables and compared linear, random forest, and gradient-boosted tree models to our benchmark. We also used player-grouped cross-validation and a paired player bootstrap for confidence intervals. Results showed modest improvements in predicting defensive line get-off time when all three tracking-derived movement traits were incorporated. Lateral agility ($R^2$ +0.011) and burst ($R^2$ +0.007) contributed the most consistent improvements over our benchmark $R^2$ of 0.202, while first-step quickness provided no measurable additional predictive value. The Combine movement traits did not meaningfully improve direct predictions of quarterback pressure, and no meaningful improvements were observed in predicting offensive line pass blocking or run blocking performance. Collectively, these findings suggest that Combine tracking data offers modest, task-specific predictive value rather than a comprehensive measure of NFL line performance.
+
+\end{abstract}
+
+\section{Data and Methods}
+
+\subsection{Data}
+
+Our data came from the NFL Big Data Bowl 2027 competition, which is hosted on Kaggle. The data consisted of nine CSV files with 2.3 GB of data. Two CSVs held Combine data: tracking data (at 10 frames per second) and traditional drill results. There were three CSVs of game tracking data from 2023--2025. Finally, four CSVs (players, games, player\_play and player\_career\_successes) served as linking tables and contained play outcomes and player information. We filtered the data down to the 510 players who participated in Combine drills from the 2023--25 drafts, and then to the 239 players who tested at our desired trench positions (121 offensive and 118 defensive linemen). These players accounted for 176,224 frames of Combine tracking data and over 12 million frames of game tracking data. We filtered the game tracking data to regular-season plays that were not stopped due to a penalty and were not two-point conversions.
+
+\subsection{Outcomes}
+
+We looked at the five outcomes below as response variables in our analysis.
+
+\begin{table}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\caption{The five outcomes modeled: rows per task and the prediction target.}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.278\linewidth}>{\centering\arraybackslash}p{0.112\linewidth}>{\raggedright\arraybackslash}p{0.543\linewidth}@{}}
+\toprule
+\textbf{Task} & \textbf{Rows} & \textbf{Target} \\
+\midrule
+DL pressure & 25,283 & time-to-pressure, hurry, or sack (classification) \\
+DL get-off & 25,283 & seconds to cross the line of scrimmage (regression) \\
+OL pressure allowed & 48,536 & pressure allowed (classification) \\
+OL peak pressure probability & 46,351 & 0 to 1 (regression) \\
+OL run & 14,134 & EPA $>$ 0 at the point of attack (classification) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Preprocessing and Features}
+
+\paragraph{1.3a Combine Tracking Cleaning.} When doing our initial EDA, we noticed that the ``dis'' column, which should be recording player step length, did not match the change in the x/y player coordinates for each frame. We decided to use the latter measure for player step length. We also standardized the data by cutting any frames before the player's speed reached 0.5 yd/s, since the recording starts were inconsistent.
+
+\paragraph{1.3b Trait Construction.} Since the data we used only had raw player coordinates and speed, we had to calculate several columns to get to a useful dataset. We created a smoothed speed feature, which averaged speed across a given frame and its two neighbors to reduce noise. We calculated acceleration by finding the change in smoothed speed. We measured displacement, which was the straight-line distance from the starting position, and noted which frames constituted a change in direction. We used these measures to calculate several traits for each player.
+
+For pass rushers, we focused on three key traits: first step, lateral agility, and burst. For first step, we calculated the time to reach both one and two yards of displacement and the speed 0.3 and 0.5 seconds after first movement. We looked at lateral agility by using our change-of-direction metric to find where the player made a lateral move. We then calculated how much the player slowed down leading into that move, his deceleration, his acceleration out of the move, and his average speed. Next, we looked at burst, which included peak acceleration in the first 1.5 seconds, speed at one second, and ground covered in one second. We created similar metrics for offensive linemen, along with custom calculations to figure out where players were lined up relative to the direction of the run. For all of these traits, we used each player's best drill attempt and turned the component pieces into z-scores that we fitted on the 2023--24 draft classes to avoid leakage from our test set. We then clipped them at $\pm$3 and averaged them into one score per trait. Finally, we added game context features such as down and distance or offensive alignment.
+
+\subsection{Model Prep and Splitting}
+
+Our Spark ML Pipeline used StringIndexer, OneHotEncoder, a median Imputer, and VectorAssembler, and added StandardScaler for the linear models only. We then split the data by player, separated by position. We held out the 2025 draft class for test and took 20\% of the 2023--24 classes for validation. This worked out to a 50 / 11 / 37 train / validation / test split for qualifying defensive linemen, and 49 / 11 / 28 for qualifying offensive linemen. We separated the training players into five player-grouped folds for cross-validation.
+
+\subsection{Modeling}
+
+We started modeling by establishing a benchmark of game context only. If our metrics can't differentiate players any more than the simple game situation, then they are not worth anything. We then ran linear models, adding a different metric each time, before trying a model with all three player metrics. We also ran models with player size and traditional Combine stopwatch results, which we standardized through the same process detailed in 1.3b. Finally, we tried a random forest and a gradient-boosted tree. For parameter tuning, we used CrossValidator on the player folds. It trained on four folds and scored on the fifth, averaged the scores, and refit on all the training players with the winning hyperparameters. For our linear models, we tried regParam values of 0 and 0.01, and for our trees we tried different depths and minimum snaps per leaf of 500 and 2,000. We then used the validation set to select our champion model for each of the five tasks.
+
+\subsection{Evaluation}
+
+The metrics we selected for comparison were AUROC, AUPR, accuracy, precision, recall, F1, and top-decile lift for our classification models. For regression, we used $R^2$, RMSE, and MAE, in addition to a player-average $R^2$. We also included a ceiling model for comparison, where we purposefully leaked the players' true means to the model. This provided a best-case set of metrics that we could compare our candidate models to. To measure what each trait added over the benchmark, we generated 95\% confidence intervals from a 300-draw, Poisson-weighted player bootstrap. A trait's effect was the paired change in test metric over the benchmark on the same draws.
+
+\subsection{Spark Implementation}
+
+We used Spark 4.2.0 on a 16-core Rivanna node. We defined our schemas explicitly after manual review of the columns. We broadcast-joined the game tracking data to the Combine player IDs to get our full tracking dataset and output the data to Parquet files. We made frequent use of Spark window functions to build our metrics and did our modeling with Spark ML Pipelines. We handled all our evaluation in Spark as well. Our only pandas use was to create the tables and plots for our slides and this paper.
+
+\section{Results}
+
+\subsection{Overall Performance}
+
+\begin{table*}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\caption{Test performance on the 2025 draft class for every model and task (AUROC for classification, $R^2$ for regression). Bold marks the champion chosen on validation; the ceiling gives the model each player's true mean outcome on purpose.}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.274\linewidth}>{\centering\arraybackslash}p{0.125\linewidth}>{\centering\arraybackslash}p{0.125\linewidth}>{\centering\arraybackslash}p{0.125\linewidth}>{\centering\arraybackslash}p{0.125\linewidth}>{\centering\arraybackslash}p{0.125\linewidth}@{}}
+\toprule
+\textbf{Model} & \textbf{DL pressure AUROC} & \textbf{DL get-off $R^2$} & \textbf{OL pressure allowed AUROC} & \textbf{OL peak pressure prob. $R^2$} & \textbf{OL run success AUROC} \\
+\midrule
+Benchmark (context only) & 0.559 & 0.202 & 0.576 & 0.033 & 0.634 \\
++ first-step quickness & 0.559 & 0.202 & 0.576 & \textbf{0.032} & 0.634 \\
++ lateral agility & 0.561 & 0.213 & 0.575 & 0.031 & 0.628 \\
++ burst & 0.560 & 0.209 & 0.576 & 0.032 & 0.634 \\
++ all three traits & 0.563 & \textbf{0.224} & 0.574 & 0.029 & 0.626 \\
++ stopwatch indices & 0.569 & 0.222 & 0.573 & 0.031 & \textbf{0.629} \\
++ traits, stopwatch, size & \textbf{0.554} & 0.219 & 0.570 & 0.027 & 0.623 \\
+Random forest & 0.568 & 0.152 & \textbf{0.577} & 0.029 & 0.626 \\
+Gradient-boosted trees & 0.570 & 0.208 & 0.574 & 0.030 & 0.620 \\
+Ceiling: player's true mean & 0.606 & 0.257 & 0.616 & 0.044 & 0.650 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Overall, we found that game context alone was a strong predictor for nearly all of our tasks, and our Combine tracking traits added little insight. As Table 2 shows, the only task where traits pushed a model's performance closer to the ceiling was DL get-off, where a linear model containing all three traits meaningfully improved $R^2$ over the benchmark. For all other tasks, we saw little to no improvement over the benchmark. Another interesting finding was that a tree model was the champion for only one of the five tasks.
+
+\subsection{The Effect of Traits on Our Models}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=1.00\linewidth]{07_trait_effects.png}
+\caption{What each feature set adds to game context on the 2025 class (change in test metric, 95\% paired player-bootstrap CI).}
+\end{figure*}
+
+\begin{table*}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\caption{DL get-off: trait effects on the project split, and how often each is significant when the train/validation split is re-drawn 10 times.}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.253\linewidth}>{\centering\arraybackslash}p{0.164\linewidth}>{\centering\arraybackslash}p{0.175\linewidth}>{\centering\arraybackslash}p{0.159\linewidth}>{\centering\arraybackslash}p{0.159\linewidth}@{}}
+\toprule
+\textbf{Added to the benchmark} & \textbf{$\Delta$ $R^2$ (project split)} & \textbf{95\% CI} & \textbf{Significant in} & \textbf{Median $\Delta$ over splits} \\
+\midrule
+lateral agility & +0.011 & [+0.005, +0.018] & 10 of 10 splits & +0.007 \\
+burst & +0.007 & [+0.003, +0.012] & 9 of 10 & +0.008 \\
+all three traits & +0.023 & [+0.010, +0.037] & 7 of 10 & +0.018 \\
+first-step quickness & +0.000 & [$-$0.003, +0.003] & 0 of 10 & +0.000 \\
+stopwatch indices & +0.020 & [$-$0.001, +0.044] & 0 of 10 & +0.007 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Of the traits we built, lateral agility and burst had a small but positive effect on DL get-off over the benchmark. The stopwatch data also came out positive for change in $R^2$, but the 95\% confidence interval for its effect included zero. When we redrew the player split 10 times, lateral agility was significant in all splits and burst was significant in nine. First-step quickness had no measurable effect, and we did not find any traits that were significant for any of our other tasks.
+
+\subsection{Classification}
+
+\begin{table*}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\caption{Test-set classification metrics for the champion model of each classification task (decision threshold chosen on validation).}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.175\linewidth}>{\raggedright\arraybackslash}p{0.201\linewidth}>{\centering\arraybackslash}p{0.079\linewidth}>{\centering\arraybackslash}p{0.087\linewidth}>{\centering\arraybackslash}p{0.087\linewidth}>{\centering\arraybackslash}p{0.077\linewidth}>{\centering\arraybackslash}p{0.071\linewidth}>{\centering\arraybackslash}p{0.096\linewidth}@{}}
+\toprule
+\textbf{Task} & \textbf{Champion} & \textbf{AUROC} & \textbf{Accuracy} & \textbf{Precision} & \textbf{Recall} & \textbf{F1} & \textbf{Lift@10\%} \\
+\midrule
+OL run success & stopwatch indices & 0.629 & 0.561 & 0.461 & 0.664 & 0.544 & 1.72 \\
+DL pressure & traits, stopwatch, size & 0.554 & 0.720 & 0.091 & 0.315 & 0.141 & 1.31 \\
+OL pressure allowed & Random forest & 0.577 & 0.684 & 0.118 & 0.409 & 0.183 & 1.43 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Our classification models were not very successful at ranking snaps. Run success had a precision of 0.461 and a relatively high recall, but its champion model used the traditional Combine stopwatch data. The pressure-related models had very low precision, likely because pressure is relatively rare: the base rates of pressure in the test set were 7\% for DL and 9\% for OL. See Appendix A.1 for confusion matrices.
+
+\subsection{Player-Level Analysis}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{07b_alignment_check.png}
+\caption{Correlation of each Combine drill and tracking trait with a DL's average get-off, before (grey) and after (blue) holding the share of edge snaps fixed. Whiskers show 95\% intervals; n is the number of players with that measure.}
+\end{figure}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.49\linewidth]{2.3_getoff_vs_pressure_rate.png}\hfill
+\includegraphics[width=0.49\linewidth]{2.3_auroc_2025_class.png}
+\caption{Left: observed pressure rate by get-off time (training snaps; n = snaps per bin). Right: test AUROC on the 2025 class for three logistic regressions.}
+\end{figure*}
+
+While the bulk of our modeling was at the snap level, we also wanted to see whether our traits were predictive at the player level. We averaged get-off across all snaps for each player in our dataset and ran a linear regression. We found that the stopwatch data outperformed the tracking data in this analysis, with the 10-yard split and 40-yard dash showing the highest correlations. Part of the reason is that faster splits correlate with more time spent at edge rusher instead of defensive tackle. This makes sense from a football perspective: faster players get more time on the edge and more opportunities to rush the passer, while slower players spend more time inside, where pressure becomes less important. Holding edge share fixed causes a big drop in correlation for the stopwatch metrics, but they remain clearly non-zero. We also found that most of the variance in get-off is within players, which explains why the snap-level effects we found were small. At the player level this is a very small dataset, so these takeaways should be checked with more data before drawing firm conclusions.
+
+\subsection{Sensitivity}
+
+The get-off results for lateral agility and burst held up under different tuning and splitting. We tuned several hyperparameters and found that CV $R^2$ for the DL get-off champion ranged only from 0.1999 to 0.2005 across the regParam values we tried. We also found that trees with smaller leaves (500 snaps) generally worked better for most tasks. Finally, we tested robustness to the player split (Table 3). See Appendix A.2 for the tree heatmaps.
+
+\subsection{Does Faster Get-Off Lead to More Pressure?}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{2.3_pressure_by_position_group.png}
+\caption{Predicted pressure probability by get-off time with game context held fixed, edge vs. interior defensive linemen.}
+\end{figure}
+
+The results suggest that faster defensive get-off is associated with a higher likelihood of generating pressure, although the relationship is not strong enough to make get-off a reliable predictor on its own. Across 25,283 pass-rush snaps from 98 defensive linemen, the observed pressure rate was highest among players with the quickest get-offs. As shown in Figure 3 (left), pressure rates were approximately 20\% for get-offs in the 0.3--0.5-second range, declining steadily as get-off time increased. By approximately 1.3 seconds, the pressure rate had dropped to around 7\%, falling further to roughly 4--5\% in the 1.5--1.9-second range. Most observations were concentrated between 0.7 and 1.1 seconds. The extreme bins, however, contained very few snaps (n = 4 and n = 1), so those estimates should be interpreted cautiously.
+
+To examine whether get-off adds predictive value beyond the game context, three logistic regression models were evaluated on the 2025 defensive line class. As shown in Figure 3 (right), the context-only model achieved an AUROC of 0.560, while the get-off-only model achieved 0.569. Combining both improved the AUROC slightly to 0.573, a gain of 0.013 over the context-only model. Although the combined model performed best, all three models remained relatively close to the 0.5 random-classification baseline. The improvement was also statistically inconclusive, suggesting that get-off provides some additional predictive information but does not substantially improve pressure prediction.
+
+Figure 4 provides a more detailed look at this relationship by holding game context constant and examining predicted pressure probability across different get-off times. The probability of generating pressure declines as get-off time increases for both edge and interior defensive linemen. For edge rushers, the predicted probability falls from approximately 13\% at 0.7 seconds to 7\% at 1.4 seconds. For interior linemen, it declines from around 10\% to 6\% over the same range. Edge rushers maintain a higher predicted pressure probability throughout, indicating that positional differences remain important even when get-off time and game context are accounted for.
+
+Taken together, these findings support a relationship between faster get-off and increased pressure probability, but also highlight the limitations of using get-off as a standalone predictor. As discussed in Section 2.2, tracking-derived athletic traits help explain differences in defensive linemen's get-off times. However, the relationship between get-off and actual pressure generation is comparatively weak. This suggests that while athletic traits may contribute to a quicker first step, translating that advantage into pressure depends on additional factors, including positional role, pass-rush technique, and game context. Faster get-off appears to provide an advantage, but it does not necessarily translate into consistent pressure production.
+
+\subsection{Spark Performance}
+
+\begin{table}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\caption{Measured speed-ups on one 16-core Rivanna node.}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.647\linewidth}>{\centering\arraybackslash}p{0.299\linewidth}@{}}
+\toprule
+\textbf{Spark design choice (notebook 10)} & \textbf{Speed-up} \\
+\midrule
+DataFrame vs RDD & 49$\times$ \\
+16 cores vs 1, CSV scan & 12.7$\times$ \\
+Parquet vs CSV & 6.5$\times$ \\
+Explicit schema vs inferSchema & 3.4$\times$ \\
+Broadcast vs sort-merge join & 2.3$\times$ \\
+16 cores vs 1, GBT fit (Amdahl's law) & 1.1$\times$ \\
+Partition pruning by season & 0.8$\times$ (slower) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The Spark experiments highlight how much performance depends on data representation and execution strategy, rather than simply increasing the number of available cores. As shown in Table 5, the largest improvement came from using Spark DataFrames instead of RDDs, resulting in a 49$\times$ speed-up. This suggests that taking advantage of Spark's optimized execution engine can make a substantial difference when processing tracking data. Parallelizing the CSV scan across 16 cores also produced a considerable improvement (12.7$\times$) compared with a single core. Similarly, switching from CSV to Parquet reduced processing time by a factor of 6.5, reinforcing the benefits of using a columnar storage format for analytical workloads.
+
+Other optimizations provided smaller but meaningful gains. Defining an explicit schema instead of relying on \texttt{inferSchema} resulted in a 3.4$\times$ speed-up, while using broadcast joins instead of sort-merge joins improved performance by 2.3$\times$. These results illustrate that relatively simple design choices, such as avoiding unnecessary schema inference and reducing join overhead, can improve the efficiency of a Spark pipeline.
+
+However, adding more computational resources did not produce the same benefits across every workload. The gradient-boosted tree (GBT) model fit achieved only a 1.1$\times$ speed-up when moving from one core to 16 cores. This limited improvement is consistent with Amdahl's law: parallel processing can only accelerate the portion of a workload that can actually be distributed, while sequential operations and other overhead remain. Season-based partition pruning also performed worse, with a measured speed-up of 0.8$\times$. In this case, the overhead associated with partitioning and query execution appears to outweigh the benefits of scanning a smaller portion of the data.
+
+Overall, the experiments show that the most effective Spark optimizations came from improving how data was stored, represented, and processed, rather than simply allocating more cores. For this tracking-data workload, DataFrames, Parquet storage, and parallel data scans delivered the greatest performance gains. The results also emphasize that optimizations should be evaluated against the actual workload, since techniques such as partition pruning do not necessarily improve performance when the underlying dataset is relatively small.
+
+\section{Conclusions and Future Work}
+
+In our research into whether Combine tracking has predictive value for NFL line play, we found different results for the different tasks we selected. For predicting DL get-off, the traits clearly had predictive value over the benchmark. For DL pressure and all OL tasks, we did not find evidence that Combine tracking-derived traits had predictive value. All our success with player tracking data was at the snap level, while traditional Combine measurements were the more predictive features at the player level. Overall, we found some promising results that point to Combine tracking data as a modestly useful tool for predicting task-specific player performance in the NFL, but much more research is needed to find the combination of metrics that will lead to more predictive power.
+
+\paragraph{Limitations.} Our data only covered a limited number of players, with only 50 in our training set. The dataset also only tracked rookies and may not generalize to veteran players. Our response variables were also imperfect. For example, a quick get-off does not necessarily mean that the player ends up creating a winning play for the defense.
+
+\paragraph{Future work.} We would like to keep adding draft classes to our analysis each year to get a broader group of players in the dataset. We would also want to track performance throughout a player's career, rather than just at the beginning. In future analysis, we would want to control for opponent quality and use statistics that contribute more to winning, like pass-rush win rate, as response variables.
+
+\section{Contributions}
+\begingroup\setlength{\parskip}{3pt}
+
+\noindent\textbf{Faizan Khan:} pipeline design and integration on Rivanna (notebooks 01--11), Spark performance evaluation, report and repo consolidation.
+
+\noindent\textbf{Isaac Marr:} presented the initial idea to use Combine tracking data to examine defensive line play; led report writing; contributed to data loading with explicit schemas, whole-release EDA, and feature engineering; helped with final slide and code editing.
+
+\noindent\textbf{Jarmarr Washington:} player-level get-off analysis (correlations, imputation, Spark ML regression); executive summary and conclusions in the presentation.
+
+\noindent\textbf{Weston Williams:} notebook 07c on get-off vs. pressure; modeling slides.
+\endgroup
+
+\subsection*{Use of AI tools}
+
+We used Claude for brainstorming, error handling, bug fixing, to find documentation of Spark functions with sparse online resources, to explain certain Spark and modeling-related concepts that were not covered in class, and for tedious slide and research paper formatting tasks. We also used Claude to write and convert much of the PySpark pipeline code, including converting our pandas analysis to Spark (notebooks 02--11), and to generate figures, slide layouts and the report's tables. We reviewed the code, results and text, and we take responsibility for all submitted work.
+
+
+{\small
+\begin{thebibliography}{9}
+\bibitem{ref0} National Football League. NFL Big Data Bowl 2027. Kaggle, 2026. Data licensed CC BY-NC 4.0.
+\bibitem{ref1} Zaharia, M., et al. Apache Spark: A unified engine for big data processing. Communications of the ACM 59(11), 2016.
+\bibitem{ref2} Meng, X., et al. MLlib: Machine learning in Apache Spark. Journal of Machine Learning Research 17(34), 2016.
+\bibitem{ref3} Kuzmits, F. E., and Adams, A. J. The NFL Combine: Does it predict performance in the National Football League? Journal of Strength and Conditioning Research 22(6), 2008.
+\bibitem{ref4} Breiman, L. Random forests. Machine Learning 45(1), 2001.
+\bibitem{ref5} Friedman, J. H. Greedy function approximation: A gradient boosting machine. Annals of Statistics 29(5), 2001.
+\end{thebibliography}
+}
+
+\onecolumn
+\raggedbottom
+\appendix
+\section*{Appendix}
+\setcounter{figure}{0}\renewcommand{\thefigure}{A\arabic{figure}}
+
+\subsection*{A.1 Confusion matrices}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.64\linewidth]{07_confusion_matrices.png}
+\caption{Confusion matrices for the three classification champions on the 2025 class, at the threshold chosen on validation.}
+\end{figure}
+
+\subsection*{A.2 Tree hyperparameter sensitivity}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.66\linewidth]{07_sensitivity.png}
+\caption{Random forest and gradient-boosted trees: cross-validated metric across max depth $\times$ minimum snaps per leaf, for every task.}
+\end{figure}
+
+\subsection*{A.3 Trait distributions by position}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.64\linewidth]{03_trait_indices_by_position.png}
+\caption{Tracking trait indices by NFL position (higher = better).}
+\end{figure}
+
+\end{document}

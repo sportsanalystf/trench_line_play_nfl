@@ -7,7 +7,7 @@
 # 2. **Metrics.** Classification: AUROC with a 95% **player-bootstrap** CI, AUPR, and accuracy / precision / recall / F1 at a threshold chosen on validation (max F1), plus top-decile lift. Regression: R², RMSE, MAE at the snap level, and R² of player averages (30+ snaps).
 # 3. **Ceiling ("oracle").** Context plus each player's *actual* average outcome on the scored split. It leaks on purpose and shows the most any player trait could add.
 # 4. **Trait effects (the research question).** For first-step quickness, lateral agility and burst, separately and together, plus the stopwatch equivalent: the change in test metric over the context-only benchmark, with a **paired player-bootstrap 95% CI**. Also the **direction** of each trait's standardized coefficient, oriented so that + means "better trait → better line play".
-# 5. **Champion** per task, chosen on validation: confusion matrix (classification), hyperparameter **sensitivity**, **sensitivity to the player split** (DL get-off refitted on several train/validation splits), and feature-importance shares by block.
+# 5. **Champion** per task, chosen on validation: confusion matrix (classification), hyperparameter **sensitivity**, **each champion refitted over its own hyperparameter range**, **sensitivity to the player split** (DL get-off refitted on several train/validation splits), and feature-importance shares by block.
 # 6. **Player-level ranking**: do the models order the 2025 rookies correctly?
 #
 # **Inputs:** `processed/task_*.parquet`, `outputs/models/*`, `outputs/tables/06_*.csv`.  **Outputs:** `outputs/tables/07_*.csv`, `outputs/figures/07_*.png`, `processed/eval_*.parquet`.
@@ -239,6 +239,7 @@ for ax, task in zip(np.atleast_1d(axes), TASKS):
     ax.axvline(0, color="#999", ls=":", lw=1)
     ax.set_title(TASK_LABEL[task], fontsize=9)
     ax.set_xlabel("Δ test " + ("AUROC" if FS["tasks"][task]["kind"] == "classification" else "R²") + " vs benchmark")
+    ax.xaxis.set_major_locator(plt.MaxNLocator(4))
 np.atleast_1d(axes)[0].set_yticks(np.arange(len(EFFECT_MODELS))[::-1], [LABEL[m] for m in EFFECT_MODELS])
 fig.suptitle("What each Combine trait adds to game context, on the unseen 2025 class (95% paired player-bootstrap CI)", fontweight="bold")
 fig.tight_layout(); fig.savefig(C.FIG_DIR / "07_trait_effects.png", bbox_inches="tight"); plt.show()
@@ -302,30 +303,98 @@ sens = (cv_res_s.groupBy("task", "model").agg(F.round(F.min("cv_mean"), 4).alias
 sens.to_csv(C.TABLE_DIR / "07_sensitivity_ranges.csv", index=False); sens
 
 # %% [markdown]
-# ### Sensitivity to the player split (DL get-off)
-# Only ~50 DL are in training, so which 2023–24 players land in training rather than validation can move a small effect. This check re-draws the split `N_SPLITS` times with the rule from notebook 05 (stratified by draft year and position group, seeded hash order, 20% validation), each time with a different seed. **Split 0 uses the project seed**, so it reproduces the split used everywhere else. On each training set it refits the linear get-off models with the regularization chosen in notebook 06 and scores them on the same 2025 test class. Every split is bootstrapped on the **same** Poisson player draws as section 2, so only the training players change from one split to the next.
+# ### Sensitivity of each champion to its hyperparameters
+# The tree grids above come from cross-validation. Four of the five champions are linear models, so here each champion is refitted on the training players over a wider range of its own hyperparameter and scored on validation and test. Linear champions: L2 regularization `regParam` from 0 to 1. Tree champions: the depth × leaf-size grid from notebook 06 (CV metric).
 
 # %%
 from pyspark.ml.feature import Imputer
-N_SPLITS = int(os.environ.get("N_SPLITS", "10"))
-B_SPLIT = int(os.environ.get("N_BOOT_SPLIT", str(B)))
-SPLIT_TASK = "dl_getoff"
 SPEC = {"benchmark": [], "first_step": ["trk_first_step"], "lateral": ["trk_lateral"], "burst": ["trk_burst"],
-        "traits": FS["trk"], "stopwatch": FS["sw"]}
+        "traits": FS["trk"], "stopwatch": FS["sw"], "traits_size": FS["trk"] + FS["sw"] + FS["size"]}
+REG_GRID = [0.0, 0.001, 0.01, 0.1, 1.0]
 
-def lin_pipeline(feats, reg):
-    """The notebook 06 linear pipeline: context one-hot + numeric + player features, imputed, scaled, linear regression."""
-    cats, nums = FS["context_cat"], FS["context_num"]
+def lin_pipeline(task, kind, feats, reg):
+    """The notebook 06 linear pipeline: context one-hot + numeric + player features, imputed, scaled, then a linear model."""
+    cats = FS["context_cat"] + (FS["run_cat"] if task == "ol_run" else [])
+    nums = FS["context_num"] + (FS["run_num"] if task == "ol_run" else [])
     st = [StringIndexer(inputCol=c, outputCol=f"{c}_idx", handleInvalid="keep") for c in cats]
     st.append(OneHotEncoder(inputCols=[f"{c}_idx" for c in cats], outputCols=[f"{c}_ohe" for c in cats], handleInvalid="keep"))
     imp = [c for c in feats if not c.startswith("miss_")]
     if imp:
         st.append(Imputer(inputCols=imp, outputCols=imp, strategy="median"))
+    common = dict(featuresCol="features", labelCol="target", weightCol="weight", maxIter=200, regParam=reg)
+    est = LogisticRegression(**common) if kind == "classification" else LinearRegression(**common)
     st += [VectorAssembler(inputCols=[f"{c}_ohe" for c in cats] + nums + list(feats), outputCol="features_raw", handleInvalid="keep"),
-           StandardScaler(inputCol="features_raw", outputCol="features", withMean=True, withStd=True),
-           LinearRegression(featuresCol="features", labelCol="target", weightCol="weight", maxIter=200, regParam=reg)]
+           StandardScaler(inputCol="features_raw", outputCol="features", withMean=True, withStd=True), est]
     return Pipeline(stages=st)
-best_reg = {r.model: json.loads(r.best_params)["regParam"] for r in cv_sum[cv_sum.task == SPLIT_TASK].itertuples() if r.model in SPEC}
+
+cs_parts, tree_rows = [], []
+for r_ in champ_s.select("task", "model").collect():
+    task, m = r_.task, r_.model
+    kind = FS["tasks"][task]["kind"]
+    d = data[task]
+    if m in SPEC:                                           # linear champion: refit over the regParam grid
+        tr = d.filter("split = 'train'").cache()
+        for reg in REG_GRID:
+            fitted = lin_pipeline(task, kind, SPEC[m], reg).fit(tr)
+            for split in ("validation", "test"):
+                cs_parts.append(scored(fitted, d.filter(F.col("split") == split), kind, task, m, split)
+                                .withColumn("regParam", F.lit(reg)))
+        tr.unpersist()
+    else:                                                   # tree champion: its CV grid from notebook 06
+        tree_rows.append((task, m))
+CS = cs_parts[0]
+for p_ in cs_parts[1:]:
+    CS = CS.unionByName(p_)
+cg = ["task", "kind", "model", "regParam", "split"]
+cs_metric = (auroc(CS.filter(F.col("kind") == "classification"), cg).withColumnRenamed("auroc", "metric")
+             .unionByName(r2(CS.filter(F.col("kind") == "regression"), cg).withColumnRenamed("r2", "metric")))
+champ_lin = (cs_metric.groupBy("task", "kind", "model", "regParam").pivot("split", ["validation", "test"]).agg(F.first("metric"))
+                      .orderBy("task", "regParam").toPandas())
+champ_lin["metric"] = np.where(champ_lin.kind == "classification", "AUROC", "R²")
+champ_tree = None
+if tree_rows:
+    keys = spark.createDataFrame(tree_rows, "task STRING, model STRING")
+    champ_tree = (cv_res_s.join(keys, ["task", "model"])
+                          .select("task", "model", "maxDepth", "minInstancesPerNode", "numTrees", "maxIter", "stepSize",
+                                  F.col("cv_mean").alias("cv_metric"), "cv_std").orderBy("task", "maxDepth", "minInstancesPerNode").toPandas())
+    champ_tree.round(4).to_csv(C.TABLE_DIR / "07_champion_sensitivity_trees.csv", index=False)
+champ_lin.round(4).to_csv(C.TABLE_DIR / "07_champion_sensitivity.csv", index=False)
+champ_lin.round(4)
+
+# %%
+panels = list(champ_lin.task.unique()) + ([t for t, _ in tree_rows])
+fig, axes = plt.subplots(1, len(panels), figsize=(3.1 * len(panels), 3.2))
+VAL_C, TEST_C = "#1f5fd6", "#e07b39"
+for ax, task in zip(np.atleast_1d(axes), panels):
+    lin = champ_lin[champ_lin.task == task]
+    if len(lin):
+        xs = range(len(lin))
+        ax.plot(xs, lin.validation, "o-", color=VAL_C, lw=2, ms=6, label="validation")
+        ax.plot(xs, lin.test, "s-", color=TEST_C, lw=2, ms=6, label="test")
+        ax.set_xticks(list(xs), [f"{v:g}" for v in lin.regParam], fontsize=8); ax.set_xlabel("regParam (L2)", fontsize=8)
+        ax.set_ylabel(lin.metric.iloc[0], fontsize=8)
+        ax.set_title(f"{task}\nchampion: {LABEL[lin.model.iloc[0]]}", fontsize=8)
+    else:
+        t_ = champ_tree[champ_tree.task == task]
+        lab = [f"d{int(a)}/{int(b)}" for a, b in zip(t_.maxDepth, t_.minInstancesPerNode)]
+        ax.plot(range(len(t_)), t_.cv_metric, "o-", color=VAL_C, lw=2, ms=6, label="CV (train folds)")
+        ax.set_xticks(range(len(t_)), lab, fontsize=8); ax.set_xlabel("max depth / min snaps per leaf", fontsize=8)
+        ax.set_ylabel("AUROC" if FS["tasks"][task]["kind"] == "classification" else "R²", fontsize=8)
+        ax.set_title(f"{task}\nchampion: {LABEL[t_.model.iloc[0]]}", fontsize=8)
+    ax.legend(frameon=False, fontsize=7)
+fig.suptitle("Champion sensitivity to its hyperparameters", fontweight="bold", x=0.01, ha="left")
+fig.tight_layout(); fig.savefig(C.FIG_DIR / "07_champion_sensitivity.png", bbox_inches="tight"); plt.show()
+
+# %% [markdown]
+# ### Sensitivity to the player split (DL get-off)
+# Only ~50 DL are in training, so which 2023–24 players land in training rather than validation can move a small effect. This check re-draws the split `N_SPLITS` times with the rule from notebook 05 (stratified by draft year and position group, seeded hash order, 20% validation), each time with a different seed. **Split 0 uses the project seed**, so it reproduces the split used everywhere else. On each training set it refits the linear get-off models with the regularization chosen in notebook 06 and scores them on the same 2025 test class. Every split is bootstrapped on the **same** Poisson player draws as section 2, so only the training players change from one split to the next.
+
+# %%
+N_SPLITS = int(os.environ.get("N_SPLITS", "10"))
+B_SPLIT = int(os.environ.get("N_BOOT_SPLIT", str(B)))
+SPLIT_TASK = "dl_getoff"
+SPLIT_MODELS = ["benchmark"] + EFFECT_MODELS
+best_reg = {r.model: json.loads(r.best_params)["regParam"] for r in cv_sum[cv_sum.task == SPLIT_TASK].itertuples() if r.model in SPLIT_MODELS}
 
 # the notebook 05 split rule, once per seed (all DL players of 2023–24, as in notebook 05)
 dl23 = (spark.read.parquet(C.p("line_players.parquet"))
@@ -351,8 +420,8 @@ test_g = gd.filter("split = 'test'").cache()
 sp_parts = []
 for i in range(N_SPLITS):
     tr = gd.filter("split != 'test'").join(assign.filter((F.col("split_no") == i) & F.col("is_train")).select("nfl_id"), "nfl_id").cache()
-    for m, feats in SPEC.items():
-        fitted = lin_pipeline(feats, best_reg[m]).fit(tr)
+    for m in SPLIT_MODELS:
+        fitted = lin_pipeline(SPLIT_TASK, "regression", SPEC[m], best_reg[m]).fit(tr)
         sp_parts.append(fitted.transform(test_g).select(F.lit(SPLIT_TASK).alias("task"), F.lit(i).alias("split_no"), F.lit(m).alias("model"),
                                                        "nfl_id", F.col("target").cast("double").alias("target"), F.col("prediction").alias("p")))
     tr.unpersist()

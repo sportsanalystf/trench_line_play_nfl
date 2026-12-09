@@ -4,6 +4,7 @@
 #
 # **Team contribution.** The question and the first scatter (10-yard split against average get-off) are **Isaac Marr's** (EDA). The correlations, the median imputation and the Spark ML linear regression are **Jarmarr Washington's**. This notebook keeps their steps as they wrote them and then adds what the rest of the project needs:
 # * the **tracking traits** from notebook 03 next to the stopwatch drills (does tracking add anything at the player level?);
+# * an **alignment check** (2b): how much of each drill's link to get-off is just where the player lines up (edge or interior)?
 # * **repeated cross-validation** instead of one 43 / 12 split, so the R² comes with an uncertainty band;
 # * an **out-of-time test** on the 2025 draft class, as in notebooks 05–07;
 # * a **reconciliation** with the snap-level models of notebook 07, which found much smaller effects.
@@ -117,6 +118,50 @@ for i in range(len(inter)):
 fig.colorbar(im, ax=ax, shrink=.8, label="Pearson r")
 ax.set_title("The speed and jump drills largely measure the same thing", fontweight="bold", fontsize=10)
 fig.tight_layout(); fig.savefig(C.FIG_DIR / "07b_drill_intercorrelations.png", bbox_inches="tight"); plt.show()
+
+# %% [markdown]
+# ### 2b. The drills, or where the player lines up?
+# Edge rushers are lighter and faster than interior linemen, and they get off the ball sooner. The snap-level models in notebooks 06–07 already know each snap's alignment, so a drill only helps there if it says something **beyond alignment**. This check holds edge share fixed: the **partial correlation** is the correlation between what is left of the drill and of mean get-off after a least-squares fit of each on edge share. All in Spark. Interval: Fisher z with n − 4 degrees of freedom (one variable held fixed).
+
+# %%
+pc_parts = []
+for kind, c in FEATS[:-1]:
+    d_ = dl.filter(F.col(c).isNotNull()).select(F.col(c).cast("double").alias("x"), F.col("mean_get_off").alias("y"), "edge_share")
+    fit = d_.agg((F.covar_samp("x", "edge_share") / F.var_samp("edge_share")).alias("bx"),
+                 (F.covar_samp("y", "edge_share") / F.var_samp("edge_share")).alias("by"),
+                 F.avg("x").alias("mx"), F.avg("y").alias("my"), F.avg("edge_share").alias("me"))
+    res = (d_.crossJoin(fit)
+             .select((F.col("x") - F.col("mx") - F.col("bx") * (F.col("edge_share") - F.col("me"))).alias("rx"),
+                     (F.col("y") - F.col("my") - F.col("by") * (F.col("edge_share") - F.col("me"))).alias("ry"), "x", "edge_share"))
+    se = 1 / F.sqrt(F.col("n") - 4)
+    pc_parts.append(res.agg(F.count(F.lit(1)).alias("n"), F.corr("x", "edge_share").alias("r_with_edge_share"),
+                            F.corr("rx", "ry").alias("partial_r"))
+                       .select(F.lit(c).alias("feature"), F.lit(LABELS[c]).alias("label"), F.lit(kind).alias("kind"), "n",
+                               "r_with_edge_share", "partial_r",
+                               F.tanh(F.atanh("partial_r") - 1.96 * se).alias("partial_ci_lo"),
+                               F.tanh(F.atanh("partial_r") + 1.96 * se).alias("partial_ci_hi")))
+pc_s = pc_parts[0]
+for p_ in pc_parts[1:]:
+    pc_s = pc_s.unionByName(p_)
+align = (pc_s.join(corr_s.select("feature", F.col("pearson_r").alias("r_with_get_off")), "feature")
+             .select("feature", "label", "kind", "n", "r_with_edge_share", "r_with_get_off", "partial_r", "partial_ci_lo", "partial_ci_hi")
+             .toPandas())
+align["_o"] = align.feature.map({c: i for i, (_, c) in enumerate(FEATS)}); align = align.sort_values("_o").drop(columns="_o")
+align.round(3).to_csv(C.TABLE_DIR / "07b_alignment_check.csv", index=False)
+
+fig, ax = plt.subplots(figsize=(8.6, 4.2))
+y = np.arange(len(align))[::-1]
+ax.barh(y + 0.19, align.r_with_get_off, height=0.36, color="#9aa5b1", label="r with mean get-off")
+ax.barh(y - 0.19, align.partial_r, height=0.36, color="#1f5fd6", label="partial r, edge share held fixed")
+ax.errorbar(align.partial_r, y - 0.19, xerr=[align.partial_r - align.partial_ci_lo, align.partial_ci_hi - align.partial_r],
+            fmt="none", ecolor="#333", elinewidth=1)
+ax.axvline(0, color="#555", lw=1)
+ax.set_yticks(y, [f"{l} (n={n})" for l, n in zip(align.label, align.n)], fontsize=8)
+ax.set_xlabel("correlation (negative for jumps and tracking indices = better tester, faster get-off)", fontsize=8)
+ax.legend(frameon=False, fontsize=8, loc="lower right")
+ax.set_title("How much of each drill's link to get-off is alignment?", fontsize=10, loc="left")
+fig.tight_layout(); fig.savefig(C.FIG_DIR / "07b_alignment_check.png", bbox_inches="tight"); plt.show()
+align.round(3)
 
 # %% [markdown]
 # ## 3. Jarmarr's model, as written
