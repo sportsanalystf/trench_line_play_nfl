@@ -7,6 +7,7 @@
 \usepackage{booktabs}
 \usepackage{array}
 \usepackage{float}
+\usepackage{balance}
 \usepackage{amsmath,amssymb}
 \usepackage{microtype}
 \usepackage{xcolor}
@@ -20,6 +21,7 @@
 School of Data Science, University of Virginia\\
 DS 5110 Big Data Systems, Group 3\quad$\cdot$\quad December 2026}
 
+\setcounter{dbltopnumber}{3}\renewcommand{\dbltopfraction}{0.8}
 \begin{document}
 \maketitle
 
@@ -42,7 +44,7 @@ We looked at the five outcomes below as response variables in our analysis.
 \centering\footnotesize
 \setlength{\tabcolsep}{3pt}
 \caption{The five outcomes modeled: rows per task and the prediction target.}
-\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.278\linewidth}>{\centering\arraybackslash}p{0.112\linewidth}>{\centering\arraybackslash}p{0.543\linewidth}@{}}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.278\linewidth}>{\centering\arraybackslash}p{0.112\linewidth}>{\raggedright\arraybackslash}p{0.543\linewidth}@{}}
 \toprule
 \textbf{Task} & \textbf{Rows} & \textbf{Target} \\
 \midrule
@@ -140,7 +142,7 @@ Of the traits we built, lateral agility and burst had a small but positive effec
 \centering\footnotesize
 \setlength{\tabcolsep}{3pt}
 \caption{Test-set classification metrics for the champion model of each classification task (decision threshold chosen on validation).}
-\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.175\linewidth}>{\centering\arraybackslash}p{0.201\linewidth}>{\centering\arraybackslash}p{0.079\linewidth}>{\centering\arraybackslash}p{0.087\linewidth}>{\centering\arraybackslash}p{0.087\linewidth}>{\centering\arraybackslash}p{0.077\linewidth}>{\centering\arraybackslash}p{0.071\linewidth}>{\centering\arraybackslash}p{0.096\linewidth}@{}}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.175\linewidth}>{\raggedright\arraybackslash}p{0.201\linewidth}>{\centering\arraybackslash}p{0.079\linewidth}>{\centering\arraybackslash}p{0.087\linewidth}>{\centering\arraybackslash}p{0.087\linewidth}>{\centering\arraybackslash}p{0.077\linewidth}>{\centering\arraybackslash}p{0.071\linewidth}>{\centering\arraybackslash}p{0.096\linewidth}@{}}
 \toprule
 \textbf{Task} & \textbf{Champion} & \textbf{AUROC} & \textbf{Accuracy} & \textbf{Precision} & \textbf{Recall} & \textbf{F1} & \textbf{Lift@10\%} \\
 \midrule
@@ -161,6 +163,13 @@ Our classification models were not very successful at ranking snaps. Run success
 \caption{Correlation of each Combine drill and tracking trait with a DL's average get-off, before (grey) and after (blue) holding the share of edge snaps fixed. Whiskers show 95\% intervals; n is the number of players with that measure.}
 \end{figure}
 
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.49\linewidth]{2.3_getoff_vs_pressure_rate.png}\hfill
+\includegraphics[width=0.49\linewidth]{2.3_auroc_2025_class.png}
+\caption{Left: observed pressure rate by get-off time (training snaps; n = snaps per bin). Right: test AUROC on the 2025 class for three logistic regressions.}
+\end{figure*}
+
 While the bulk of our modeling was at the snap level, we also wanted to see whether our traits were predictive at the player level. We averaged get-off across all snaps for each player in our dataset and ran a linear regression. We found that the stopwatch data outperformed the tracking data in this analysis, with the 10-yard split and 40-yard dash showing the highest correlations. Part of the reason is that faster splits correlate with more time spent at edge rusher instead of defensive tackle. This makes sense from a football perspective: faster players get more time on the edge and more opportunities to rush the passer, while slower players spend more time inside, where pressure becomes less important. Holding edge share fixed causes a big drop in correlation for the stopwatch metrics, but they remain clearly non-zero. We also found that most of the variance in get-off is within players, which explains why the snap-level effects we found were small. At the player level this is a very small dataset, so these takeaways should be checked with more data before drawing firm conclusions.
 
 \subsection{Sensitivity}
@@ -168,13 +177,6 @@ While the bulk of our modeling was at the snap level, we also wanted to see whet
 The get-off results for lateral agility and burst held up under different tuning and splitting. We tuned several hyperparameters and found that CV $R^2$ for the DL get-off champion ranged only from 0.1999 to 0.2005 across the regParam values we tried. We also found that trees with smaller leaves (500 snaps) generally worked better for most tasks. Finally, we tested robustness to the player split (Table 3). See Appendix A.2 for the tree heatmaps.
 
 \subsection{Does Faster Get-Off Lead to More Pressure?}
-
-\begin{figure*}[t]
-\centering
-\includegraphics[width=0.49\linewidth]{2.3_getoff_vs_pressure_rate.png}\hfill
-\includegraphics[width=0.49\linewidth]{2.3_auroc_2025_class.png}
-\caption{Left: observed pressure rate by get-off time (training snaps; n = snaps per bin). Right: test AUROC on the 2025 class for three logistic regressions.}
-\end{figure*}
 
 \begin{figure}[t]
 \centering
@@ -241,6 +243,7 @@ In our research into whether Combine tracking has predictive value for NFL line 
 
 We used Claude for brainstorming, error handling, bug fixing, to find documentation of Spark functions with sparse online resources, to explain certain Spark and modeling-related concepts that were not covered in class, and for tedious slide and research paper formatting tasks. We also used Claude to write and convert much of the PySpark pipeline code, including converting our pandas analysis to Spark (notebooks 02--11), and to generate figures, slide layouts and the report's tables. We reviewed the code, results and text, and we take responsibility for all submitted work.
 
+\balance
 {\small
 \begin{thebibliography}{9}
 \bibitem{ref0} National Football League. NFL Big Data Bowl 2027. Kaggle, 2026. Data licensed CC BY-NC 4.0.
@@ -262,7 +265,7 @@ We used Claude for brainstorming, error handling, bug fixing, to find documentat
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.82\linewidth]{07_confusion_matrices.png}
+\includegraphics[width=0.64\linewidth]{07_confusion_matrices.png}
 \caption{Confusion matrices for the three classification champions on the 2025 class, at the threshold chosen on validation.}
 \end{figure}
 
@@ -270,7 +273,7 @@ We used Claude for brainstorming, error handling, bug fixing, to find documentat
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.85\linewidth]{07_sensitivity.png}
+\includegraphics[width=0.66\linewidth]{07_sensitivity.png}
 \caption{Random forest and gradient-boosted trees: cross-validated metric across max depth $\times$ minimum snaps per leaf, for every task.}
 \end{figure}
 
@@ -278,7 +281,7 @@ We used Claude for brainstorming, error handling, bug fixing, to find documentat
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.82\linewidth]{03_trait_indices_by_position.png}
+\includegraphics[width=0.64\linewidth]{03_trait_indices_by_position.png}
 \caption{Tracking trait indices by NFL position (higher = better).}
 \end{figure}
 
