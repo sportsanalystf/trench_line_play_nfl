@@ -3,16 +3,14 @@
 # **DS 5110 Big Data Systems — Final Project: Trench Play (OL and DL)**
 # *Do Combine first-step quickness, lateral agility and burst predict NFL pass-rush, pass-blocking and run-blocking?*
 #
-# **What this notebook does**
-# 1. Reads the raw NFL Big Data Bowl 2027 CSV files with **explicit Spark schemas** (no schema inference on ~2 GB of tracking).
-# 2. Defines the study cohort: every prospect who worked out with the **OL** or **DL** group at the 2023–2025 Combines (`line_group` = OL / DL).
-# 3. Cleans each table: parses timestamps, standardises drill names, attaches season / week to plays, removes physically impossible tracking frames.
-# 4. Filters the ~2 GB of in-game tracking down to the OL + DL cohort with a broadcast semi-join before anything is shuffled.
-# 5. Writes every cleaned table to **Parquet** (partitioned where useful) and saves a row-count log.
+# In this notebook, we:
+# 1. Read the raw NFL Big Data Bowl 2027 CSV files with **explicit Spark schemas**
+# 2. Defined the study cohort as every prospect who worked out with the **OL** or **DL** group at the 2023–2025 Combines (`line_group` = OL / DL).
+# 3. Cleaned each table by parsing timestamps, standardising drill names, attaching season / week to plays, and removing physically impossible tracking frames.
+# 4. Filtered the ~2 GB of in-game tracking down to the OL + DL cohort with a broadcast semi-join.
+# 5. Wrote the tables to **Parquet**
 #
 # **Inputs:** `data/*.csv` (raw).  **Outputs:** `processed/*.parquet`, `outputs/tables/01_ingest_log.csv`.
-#
-# Run order: 01 → 07.
 
 # %%
 import sys, time
@@ -31,7 +29,7 @@ T0 = time.time()
 
 # %% [markdown]
 # ## 1. Explicit schemas
-# Declaring schemas up front makes reads faster, catches type drift, and documents the data. Missing values are written as `NA` in the raw files.
+# We decided to build explicit schemas to improve read speed, prevent type errors, and document the data. Missing values are written as `NA` in the raw files.
 
 # %%
 I, L, D, S, B = IntegerType(), LongType(), DoubleType(), StringType(), BooleanType()
@@ -109,7 +107,7 @@ for name, df in [("players", players), ("combine_results", combine), ("combine_t
 
 # %% [markdown]
 # ## 2. Study cohort: Combine OL and DL groups
-# The Combine position group defines the cohort, because it decides which drills a prospect ran. `DL` includes edge rushers later listed as OLB in the NFL.
+# We zeroed in on offensive and defensive linemen for this project. `DL` includes edge rushers later listed as OLB in the NFL, which is a common positional quirk.
 
 # %%
 cohort = (combine.filter(F.col("combine_position").isin(C.GROUPS))
@@ -124,8 +122,8 @@ for name, df, key in [("players", players, ["nfl_id"]), ("combine_results", comb
 
 # %% [markdown]
 # ## 3. Player and Combine tables
-# * Age at the draft (April 25 of the draft year) from `birth_date`.
-# * Undrafted free agents have no pick: `is_udfa = 1` and pick set to 260 (one past the last pick) so tree models can still use it. Draft pick is only used as an **optional control**, never as a main predictor.
+# * We derived age at the draft (April 25 of the draft year) from `birth_date`.
+# * Undrafted free agents were not picked, so we flagged them with: `is_udfa = 1` and set their pick to 260 (one past the last pick) so tree models can still use them. Draft pick is only used as an **optional control**, not a main predictor.
 
 # %%
 players_c = (players
@@ -145,11 +143,11 @@ line_players.write.mode("overwrite").parquet(C.p("line_players.parquet"))
 # %% [markdown]
 # ## 4. Combine tracking (10 Hz)
 # Cleaning steps:
-# * keep `PLAYER` frames only (ball frames are not used for linemen);
-# * standardise the drill-name typo `PASS_PRO-MIRROR_DRILL` → `PASS_PRO_MIRROR_DRILL` (found during EDA);
-# * parse the ISO timestamp and add `t_sec` = seconds since the first frame of the attempt;
-# * drop frames with impossible speed (> 12 yd/s ≈ 24.5 mph, faster than any recorded NFL player);
-# * `dis` in this file does **not** match the x/y displacement (see notebook 02), so it is replaced by a step length computed from x and y.
+# * we kept `PLAYER` frames only, since the ball tracking is not relevant in their drills;
+# * we standardised the drill-name typo `PASS_PRO-MIRROR_DRILL` to `PASS_PRO_MIRROR_DRILL` (found during EDA);
+# * we parsed the ISO timestamp and added `t_sec` = seconds since the first frame of the attempt;
+# * we checked for frames with impossible speed (> 12 yd/s ≈ 24.5 mph, which would be faster than any recorded NFL player) and found none;
+# * we discovered that `dis` in this file does **not** match the x/y displacement (see notebook 02), so we replaced it by a step length computed from x and y.
 
 # %%
 from pyspark.sql.window import Window
@@ -175,7 +173,7 @@ note("combine_tracking", "clean player frames", ct)
 
 # %% [markdown]
 # ## 5. Plays: attach season, week and season type
-# `game_id` encodes the calendar date, so January playoff games carry the *next* year (e.g. `2026011701` belongs to the 2025 season). Joining `games.csv` gives the true `season`.
+# We found that `game_id` encodes the calendar date, so January playoff games appear to be from *next* year (e.g. `2026011701` belongs to the 2025 season). Joining `games.csv` gives the true `season`.
 
 # %%
 pp_keep = [c for c, _ in pp_cols if c not in (
@@ -195,7 +193,7 @@ line_plays.write.mode("overwrite").partitionBy("season").parquet(C.p("line_playe
 
 # %% [markdown]
 # ## 6. In-game tracking: filter ~2 GB to the OL + DL cohort
-# A broadcast join on the cohort ids keeps only OL and DL frames before anything is shuffled. The season comes from `games` (same January caveat as above).
+# We used a broadcast join on the cohort ids that keeps only OL and DL frames. The season comes from `games`.
 
 # %%
 gt = (gtrack.join(F.broadcast(cohort), "nfl_id", "inner")

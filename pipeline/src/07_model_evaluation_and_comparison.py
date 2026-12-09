@@ -2,13 +2,13 @@
 # # 07 · Model evaluation: which trait matters for which outcome?
 # **DS 5110 Big Data Systems — Final Project: Trench Play (OL and DL)**
 #
-# **What this notebook does**
-# 1. Scores every tuned model from notebook 06 on **validation** (2023–24 players held out) and **test** (the whole 2025 class, never used for training or tuning).
-# 2. **Metrics.** Classification: AUROC with a 95% **player-bootstrap** CI, AUPR, and accuracy / precision / recall / F1 at a threshold chosen on validation (max F1), plus top-decile lift. Regression: R², RMSE, MAE at the snap level, and R² of player averages (30+ snaps).
-# 3. **Ceiling ("oracle").** Context plus each player's *actual* average outcome on the scored split. It leaks on purpose and shows the most any player trait could add.
-# 4. **Trait effects (the research question).** For first-step quickness, lateral agility and burst, separately and together, plus the stopwatch equivalent: the change in test metric over the context-only benchmark, with a **paired player-bootstrap 95% CI**. Also the **direction** of each trait's standardized coefficient, oriented so that + means "better trait → better line play".
-# 5. **Champion** per task, chosen on validation: confusion matrix (classification), hyperparameter **sensitivity**, **each champion refitted over its own hyperparameter range**, **sensitivity to the player split** (DL get-off refitted on several train/validation splits), and feature-importance shares by block.
-# 6. **Player-level ranking**: do the models order the 2025 rookies correctly?
+# In this notebook, we:
+# 1. Scored every tuned model from notebook 06 on the validation and test sets.
+# 2. We generated our **metrics.** Classification: AUROC with a 95% **player-bootstrap** CI, AUPR, and accuracy / precision / recall / F1 at a threshold chosen on validation (max F1), plus top-decile lift. Regression: R², RMSE, MAE at the snap level, and R² of player averages (30+ snaps).
+# 3. We created a **ceiling model** for comparison purposes. We used context plus each player's *actual* average outcome on the scored split. THis was our theoretical maximum.
+# 4. We found trait effects for by adding each trait to the benchmark and computing the change in test metric. We also used a **paired player-bootstrap 95% CI**.
+# 5. We selected one **Champion** per task on validation We also looked at a confusion matrix (classification), hyperparameter **sensitivity**, **each champion refitted over its own hyperparameter range**, **sensitivity to the player split**, and feature-importance shares by block.
+# 6. We looked at **player-level ranking**: do the models order the 2025 rookies correctly?
 #
 # **Inputs:** `processed/task_*.parquet`, `outputs/models/*`, `outputs/tables/06_*.csv`.  **Outputs:** `outputs/tables/07_*.csv`, `outputs/figures/07_*.png`, `processed/eval_*.parquet`.
 #
@@ -49,7 +49,7 @@ B = int(os.environ.get("N_BOOT", "300"))
 
 # %% [markdown]
 # ## 1. Score every model on validation and test
-# All predictions go into one Spark table, `eval_predictions` (task, model, split, row, player, target, prediction), so every metric below is a Spark aggregation over it.
+# All predictions go into one Spark table, `eval_predictions` (task, model, split, row, player, target, prediction)
 
 # %%
 row_id = F.xxhash64("game_id", "play_id", "nfl_id")            # stable row key (tie-break for orderings)
@@ -92,8 +92,8 @@ P = spark.read.parquet(C.p("eval_predictions.parquet")).cache()
 print(f"{P.count():,} predictions in eval_predictions")
 
 # %% [markdown]
-# ## 2. Metrics (Spark aggregations over `eval_predictions`)
-# * **AUROC** = Mann–Whitney statistic on average ranks of the prediction; **AUPR** = average precision over the ranking.
+# ## 2. Metrics
+# * **AUROC** = average ranks of the prediction; **AUPR** = average precision over the ranking.
 # * **Threshold** for accuracy / precision / recall / F1 = the validation F1-maximizing one among the 30th–98th percentiles of the validation predictions; then applied to test.
 # * **Lift** = positive rate in the top 10% of predictions ÷ base rate. **R², RMSE, MAE** per snap; **player R²** on player averages (30+ snaps).
 
@@ -143,8 +143,8 @@ main = (auroc(clf, G).withColumnRenamed("auroc", "metric")
         .unionByName(r2(reg, G).withColumnRenamed("r2", "metric")))
 
 # %% [markdown]
-# ### Player-bootstrap confidence intervals (Poisson bootstrap, in Spark)
-# Each of `N_BOOT` draws gives every test player a weight ~ Poisson(1): how many times he is "resampled". (This is the standard way to bootstrap at scale: it needs no shuffle of the data, only a weight per player per draw, and it approximates resampling players with replacement.) The weight comes from a seeded hash, so draws are reproducible. Every model is scored on the **same** draws, so the differences against the benchmark (section 3) are paired.
+# ### Player-bootstrap confidence intervals
+# Each of `N_BOOT` draws gives every test player a weight ~ Poisson(1): how many times he is "resampled". The weight comes from a seeded hash, so draws are reproducible.
 
 # %%
 POIS = [0.36787944, 0.73575888, 0.91969860, 0.98101184, 0.99634015, 0.99940582, 0.99991676, 0.99998975]   # Poisson(1) CDF
@@ -191,7 +191,6 @@ res.pivot_table(index="model", columns="task", values="test").reindex(MODELS + [
 
 # %% [markdown]
 # ## 3. Trait effects: change over the benchmark, paired player bootstrap
-# Both models are scored on the **same** bootstrap draws, so the interval reflects the difference itself.
 
 # %%
 EFFECT_MODELS = ["first_step", "lateral", "burst", "traits", "stopwatch"]
@@ -228,7 +227,7 @@ coef.round(4).to_csv(C.TABLE_DIR / "07_trait_directions.csv", index=False)
 coef.pivot_table(index="trait", columns="task", values="oriented").round(4)
 
 # %%
-# Headline figure: trait effects per task with paired-bootstrap CIs
+# trait effects per task with paired-bootstrap CIs
 fig, axes = plt.subplots(1, len(TASKS), figsize=(3.3 * len(TASKS), 4.2), sharey=True)
 cols = {"first_step": "#2a6fdb", "lateral": "#2e9e6b", "burst": "#e07b39", "traits": "#14213D", "stopwatch": "#9aa5b1"}
 for ax, task in zip(np.atleast_1d(axes), TASKS):
@@ -387,7 +386,7 @@ fig.tight_layout(); fig.savefig(C.FIG_DIR / "07_champion_sensitivity.png", bbox_
 
 # %% [markdown]
 # ### Sensitivity to the player split (DL get-off)
-# Only ~50 DL are in training, so which 2023–24 players land in training rather than validation can move a small effect. This check re-draws the split `N_SPLITS` times with the rule from notebook 05 (stratified by draft year and position group, seeded hash order, 20% validation), each time with a different seed. **Split 0 uses the project seed**, so it reproduces the split used everywhere else. On each training set it refits the linear get-off models with the regularization chosen in notebook 06 and scores them on the same 2025 test class. Every split is bootstrapped on the **same** Poisson player draws as section 2, so only the training players change from one split to the next.
+# Only ~50 DL are in training, so which 2023–24 players land in training rather than validation can move a small effect. This check re-draws the split `N_SPLITS` times with the rule from notebook 05 (stratified by draft year and position group, seeded hash order, 20% validation), each time with a different seed. On each training set it refits the linear get-off models with the regularization chosen in notebook 06 and scores them on the same 2025 test class. 
 
 # %%
 N_SPLITS = int(os.environ.get("N_SPLITS", "10"))
@@ -515,7 +514,7 @@ shares.round(3)
 
 # %% [markdown]
 # ## 6. Player-level ranking of the 2025 rookies
-# Spearman correlation (in Spark) between a player's mean prediction and his actual average outcome (players with 30+ test snaps).
+# Spearman correlation between a player's mean prediction and his actual average outcome (players with 30+ test snaps).
 
 # %%
 pl_means = (P.filter((F.col("split") == "test") & F.col("model").isin("benchmark", "traits", "stopwatch", "traits_size", "gbt", "oracle"))

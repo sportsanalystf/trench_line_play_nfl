@@ -2,16 +2,7 @@
 # # 07b · Player-level view: do Combine drills predict a DL's average get-off?
 # **DS 5110 Big Data Systems — Final Project: Trench Play (OL and DL)**
 #
-# **Team contribution.** The question and the first scatter (10-yard split against average get-off) are **Isaac Marr's** (EDA). The correlations, the median imputation and the Spark ML linear regression are **Jarmarr Washington's**. This notebook keeps their steps as they wrote them and then adds what the rest of the project needs:
-# * the **tracking traits** from notebook 03 next to the stopwatch drills (does tracking add anything at the player level?);
-# * an **alignment check** (2b): how much of each drill's link to get-off is just where the player lines up (edge or interior)?
-# * **repeated cross-validation** instead of one 43 / 12 split, so the R² comes with an uncertainty band;
-# * an **out-of-time test** on the 2025 draft class, as in notebooks 05–07;
-# * a **reconciliation** with the snap-level models of notebook 07, which found much smaller effects.
-#
-# **Why look at players, not snaps.** Notebooks 05–07 predict every snap. Averaging a player's snaps removes snap-to-snap noise (the down, the blocker, the stunt), so a player-level model asks a cleaner question: *do players who test faster get off the ball faster on average?*
-#
-# **Population (as in the original analysis).** DL rookies, NFL regular + post season, snaps lined up on the edge or the interior with a recorded get-off; players with 100+ such snaps and a recorded 10-yard split.
+# This is some additional analysis that we did to see if our traits worked on player-level data rather than snap-level.
 #
 # **Inputs:** `processed/line_player_play.parquet`, `line_players.parquet` (stopwatch drills), `trait_indices.parquet` (tracking traits); `outputs/tables/07_*.csv` (optional, for the reconciliation).
 # **Outputs:** `outputs/tables/07b_*.csv`, `outputs/figures/07b_*.png`.
@@ -42,7 +33,7 @@ LABELS = {"ten_yd_split": "10-yard split (s)", "forty": "40-yard dash (s)", "thr
           "trk_lateral": "tracking: lateral agility (index)", "trk_burst": "tracking: burst (index)", "edge_share": "share of edge snaps"}
 
 # %% [markdown]
-# ## 1. One row per DL: average get-off, rush snaps, share of edge snaps (Spark)
+# ## 1. One row per DL: average get-off, rush snaps, share of edge snaps
 
 # %%
 plays = spark.read.parquet(C.p("line_player_play.parquet"))
@@ -61,8 +52,7 @@ print(f"{n_dl} DL with 100+ rush snaps and a 10-yard split (draft classes: {clas
 C.describe(dl, ["rush_snaps", "mean_get_off", "edge_share"] + STOPWATCH + TRACKING).drop("min").toPandas().round(3)
 
 # %% [markdown]
-# ## 2. Correlations with average get-off (Jarmarr's table, plus the tracking traits)
-# Get-off is a time, so a **positive** r for a timed drill (10-yard split, 40, 3-cone, shuttle) and a **negative** r for a jump or a tracking index (higher = better) both mean "better tester, faster get-off". The 95% interval uses the Fisher z transform. All computed in Spark (`config.pearson`, `config.spearman`); the least-squares line for each scatter is fitted in Spark too.
+# ## 2. Correlations with average get-off
 
 # %%
 FEATS = [("stopwatch", c) for c in STOPWATCH] + [("tracking", c) for c in TRACKING] + [("context", "edge_share")]
@@ -83,7 +73,7 @@ corr.to_csv(C.TABLE_DIR / "07b_correlations.csv", index=False)
 corr.round(3)
 
 # %%
-pts = dl.select("mean_get_off", "edge_share", *STOPWATCH, *TRACKING).toPandas()      # 55 points: plotted, not computed on
+pts = dl.select("mean_get_off", "edge_share", *STOPWATCH, *TRACKING).toPandas() 
 fig, axes = plt.subplots(3, 3, figsize=(13, 11))
 for ax, name in zip(axes.flat, STOPWATCH + TRACKING):
     d = pts[[name, "mean_get_off", "edge_share"]].dropna()
@@ -99,7 +89,7 @@ fig.suptitle("Combine drills vs a DL's average NFL get-off (one dot = one player
 fig.savefig(C.FIG_DIR / "07b_drills_vs_mean_getoff.png", bbox_inches="tight"); plt.show()
 
 # %%
-# how much the drills overlap with each other (Jarmarr's inter-correlation table), pairwise in Spark
+# how much the drills overlap with each other
 cols9 = STOPWATCH + TRACKING
 row = dl.agg(*[F.corr(a, b).alias(f"{a}__{b}") for i, a in enumerate(cols9) for b in cols9[i + 1:]]).first().asDict()
 inter = pd.DataFrame(np.eye(len(cols9)), index=cols9, columns=cols9)
@@ -164,8 +154,7 @@ fig.tight_layout(); fig.savefig(C.FIG_DIR / "07b_alignment_check.png", bbox_inch
 align.round(3)
 
 # %% [markdown]
-# ## 3. Jarmarr's model, as written
-# 80 / 20 random split of players (seed 42), a mean baseline, median imputation of the drills many players skipped (fitted on the training players only), and a Spark ML linear regression on the six stopwatch drills plus the share of edge snaps.
+# ## 3. Modeling how Drill Performance Predicts Get-Off
 
 # %%
 MISSING = ["three_cone", "short_shuttle", "vertical", "broad_jump"]
@@ -190,12 +179,7 @@ print("intercept", round(lr_stage.intercept, 4)); display(coefs.round(4))
 jw_results.round(4)
 
 # %% [markdown]
-# ## 4. How stable is that R²? Repeated cross-validation (in Spark)
-# With 12 test players, one split can move R² a lot. Here every player is predicted exactly once per repeat (5 folds), and the split is redrawn `PLAYER_CV_REPEATS` times. Folds are assigned in Spark (players ordered by a seeded hash per repeat, then dealt round-robin), every fit is a Spark ML Pipeline (imputer → assembler → scaler → linear regression; a small ridge penalty keeps the fits stable), and the out-of-fold R² is 1 − Σ SSE / SST over all players.
-# * **edge share only** (context baseline);
-# * **stopwatch** (Jarmarr's seven features);
-# * **tracking** traits + edge share;
-# * **stopwatch + tracking** + edge share.
+# ## 4. Cross-validation
 
 # %%
 SETS = {"edge share only": ["edge_share"],
@@ -233,8 +217,7 @@ cv.to_csv(C.TABLE_DIR / "07b_repeated_cv.csv", index=False); cv_summary.to_csv(C
 cv_summary.round(3)
 
 # %% [markdown]
-# ## 5. Out-of-time test: train on the 2023–24 classes, predict the 2025 class
-# The same rule as the snap-level models (notebook 05): players from the newest class are never seen in training.
+# ## 5. Out-of-time test
 
 # %%
 tr_s = dl_spark.filter(F.col("draft_year") < C.TEST_DRAFT_CLASS)
@@ -269,11 +252,7 @@ fig.tight_layout(); fig.savefig(C.FIG_DIR / "07b_player_level_r2.png", bbox_inch
 
 # %% [markdown]
 # ## 6. Reconciling the player view with the snap-level models
-# Notebook 07 found that adding a trait to the snap-level model raised get-off R² by only about 0.006. The two results agree once you split the variance of get-off into a **between-player** part (who the player is) and a **within-player** part (snap-to-snap). A player-level R² only applies to the between-player part, so its snap-level equivalent is roughly
-#
-# **snap-level gain ≈ player-level R² × between-player share of variance.**
-#
-# The variance split is a one-way ANOVA (method-of-moments) estimate, from Spark aggregates over every DL rush snap.
+# Notebook 07 found that adding a trait to the snap-level model raised get-off R² by only about 0.006. The two results agree once you split the variance of get-off into a **between-player** part (who the player is) and a **within-player** part (snap-to-snap).
 
 # %%
 grand = rush.agg(F.avg("player_get_off")).first()[0]
@@ -300,7 +279,7 @@ recon.to_csv(C.TABLE_DIR / "07b_reconciliation.csv", index=False)
 recon.round(4)
 
 # %% [markdown]
-# **Reading it.** Only a small share of the variation in get-off is between players. Most of it comes from the snap itself: the down, the call, the blocker. So even a player-level model that explains a real part of the between-player differences can only add a few thousandths of R² when it is scored snap by snap. That is the size notebook 07 measured. The player view and the snap view tell one story: **within the 2023–25 classes, the stopwatch speed drills help separate faster and slower get-off players beyond alignment alone, but get-off on any one snap is mostly the snap itself.** The out-of-time check has only about a dozen players from the 2025 class, too few to confirm or rule out the player-level gain, so the report should quote the cross-validated range together with that caveat.
+# Only a small share of the variation in get-off is between players. Most of it comes from the play information. A player-level model that explains a real part of the between-player differences can only add a few thousandths of R² when it is scored snap by snap. 
 
 # %%
 summary = pd.concat([corr.assign(section="correlation")[["section", "feature", "n", "pearson_r", "ci_lo", "ci_hi"]],

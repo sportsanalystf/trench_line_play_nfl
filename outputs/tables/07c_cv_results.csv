@@ -1,0 +1,7 @@
+model,regParam,cv_auroc
+Context only,0.0,0.5856422659070291
+Context only,0.01,0.5859532077746584
+Get-off only,0.0,0.5866726030168021
+Get-off only,0.01,0.5866726030168022
+Context + get-off,0.0,0.6061342309972563
+Context + get-off,0.01,0.6062856519804842

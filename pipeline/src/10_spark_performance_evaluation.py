@@ -1,27 +1,26 @@
 # %% [markdown]
-# # 10 · Spark performance evaluation: what distributed processing buys this project
+# # 10 · Spark Performance Evaluation
 # **DS 5110 Big Data Systems — Final Project: Trench Play (OL and DL)**
 #
-# **What this notebook does**
-# Measures, on this project's own data and workloads, the Spark design choices taught in DS 5110 — and how much each one is worth in run time, bytes read or bytes shuffled. Every experiment reruns a real step of notebooks 01–06.
+# In this notebook we measured how much each Spark design chouce we used saved us in run time, bytes read, or bytes shuffled.
 #
-# | # | Experiment | Course module | Pipeline step it tests |
-# |---|---|---|---|
-# | E1 | Explicit schema vs `inferSchema`; splittable vs `multiLine` CSV | M3 data ingestion | 01 reading the raw CSVs |
-# | E2 | CSV vs Parquet: size on disk, query time, bytes read (column pruning, predicate pushdown) | M3 columnar formats | 01 → every later notebook reads Parquet |
-# | E3 | Partition pruning: `season=` folders vs one unpartitioned table | M3 partition discovery, M4 partitioning | 01 `partitionBy("season")` / `("drill_type")` |
-# | E4 | Strong scaling: 1 → all cores on three workloads, against a pandas single-core baseline; Amdahl fit | M1 / M2 parallelism, driver + executors | 01 CSV scan, 04 window step, 06 GBT fit |
-# | E5 | Shuffle partitions (split size trade-off) and Adaptive Query Execution | M1 MapReduce splits / shuffle | 04 window step |
-# | E6 | `cache()` for a DataFrame reused by several actions | M2 persist / cache, lineage | 03 / 04 feature tables |
-# | E7 | Broadcast hash join vs sort-merge (shuffle) join | M2 shuffle cost | 01 cohort filter join |
-# | E8 | Data skew: partitioning by player (hot keys) vs by snap; window vs two-stage aggregate + broadcast | M5 skew and hot spots | 03 / 04 keys |
-# | E9 | RDD (Python lambdas) vs DataFrame (Catalyst + Tungsten) for the same aggregation | M2 RDDs vs M3 DataFrames | any per-player summary |
-# | E10 | `CrossValidator(parallelism=k)`; sparse feature vectors | M6 sparsity, M8 tuning, M9 data parallelism | 06 training |
-# | E11 | Structured Streaming replay of the tracking frames (micro-batches, throughput) | M11 stream processing | future: live in-game metrics |
+# | # | Experiment |
+# |---|---|
+# | E1 | Explicit schema vs `inferSchema`; splittable vs `multiLine` CSV
+# | E2 | CSV vs Parquet: size on disk, query time, bytes read (column pruning, predicate pushdown)
+# | E3 | Partition pruning: `season=` folders vs one unpartitioned table 
+# | E4 | Strong scaling: 1 → all cores on three workloads, against a pandas single-core baseline; Amdahl fit 
+# | E5 | Shuffle partitions (split size trade-off) and Adaptive Query Execution
+# | E6 | `cache()` for a DataFrame reused by several actions
+# | E7 | Broadcast hash join vs sort-merge (shuffle) join
+# | E8 | Data skew: partitioning by player (hot keys) vs by snap; window vs two-stage aggregate + broadcast 
+# | E9 | RDD (Python lambdas) vs DataFrame (Catalyst + Tungsten) for the same aggregation 
+# | E10 | `CrossValidator(parallelism=k)`; sparse feature vectors
+# | E11 | Structured Streaming replay of the tracking frames (micro-batches, throughput) 
 #
-# **How it measures.** Each timing is the median of `PERF_REPEATS` runs after one warm-up run, ended by an action that forces the full computation. Bytes read / shuffled and task counts come from Spark's own monitoring REST API (the same numbers as the Spark UI), per job group.
+# Each timing is the median of `PERF_REPEATS` runs after one warm-up run, ended by an action that forces the full computation. Bytes read / shuffled and task counts come from Spark's own monitoring REST API (the same numbers as the Spark UI), per job group.
 #
-# **Run on Rivanna** (16 cores) for meaningful scaling numbers: it is part of `run_pipeline.slurm` and takes roughly 20–40 minutes. Environment variables: `PERF_REPEATS` (default 3), `PERF_CORES` (default `1,2,4,8,16`, capped at the cores you have), `QUICK=1` (one raw file, fewer settings: a code test), `PERF_STREAMING=0` to skip E11.
+# We ran this on Rivanna with 16 cores for meaningful scaling numbers: it is part of `run_pipeline.slurm` and takes roughly 20–40 minutes. Environment variables: `PERF_REPEATS` (default 3), `PERF_CORES` (default `1,2,4,8,16`), `QUICK=1` (one raw file, fewer settings: a code test), `PERF_STREAMING=0` to skip E11.
 #
 # **Inputs:** raw `game_tracking_*.csv`, `player_play.csv`; `processed/line_game_tracking.parquet`, `line_players.parquet`, `task_dl_pressure.parquet`, `outputs/feature_sets.json`.
 # **Outputs:** `outputs/tables/10_*.csv`, `outputs/figures/10_*.png`. Temporary benchmark files go to `processed/perf_tmp/` and are deleted at the end.
@@ -52,7 +51,6 @@ TMP = C.PROCESSED_DIR / "perf_tmp"
 shutil.rmtree(TMP, ignore_errors=True); TMP.mkdir(parents=True)
 print(f"cores available {AVAIL} | core settings {CORES} | repeats {REPEATS} | quick {QUICK}")
 
-# palette: categorical slots in fixed order; inks
 BLUE, ORANGE, AQUA, YELLOW, MAGENTA, GREEN, VIOLET, RED = ("#257de0", "#f47230", "#00b894", "#f2a600",
                                                            "#ee7fac", "#008a17", "#6a4ce2", "#ec4647")
 INK, INK2, GRID = "#191919", "#666666", "#e5e5e5"
@@ -152,8 +150,8 @@ spark = new_spark(MAXC)
 print("Spark", spark.version, "| UI:", spark.sparkContext.uiWebUrl, "| REST ok:", rest(spark, "jobs") is not None)
 
 # %% [markdown]
-# ## E1 · Reading CSV: explicit schema vs `inferSchema`, and splittable reads (M3)
-# With `inferSchema=True`, Spark first runs an extra job that reads the file to guess every column's type, then reads it again. An explicit `StructType` skips that pass and fixes the types. A second ingestion detail: `multiLine=True` (needed for `player_play.csv`, whose play descriptions contain quoted line breaks) makes a CSV **non-splittable**, so one file = one task no matter how many cores there are.
+# ## E1 · Reading CSV: explicit schema vs `inferSchema`, and splittable reads
+# With `inferSchema=True`, Spark first runs an extra job that reads the file to guess every column's type, then reads it again. An explicit `StructType` skips that pass and fixes the types. A second ingestion detail: `multiLine=True` (needed for `player_play.csv`, whose play descriptions contain quoted line breaks) makes a CSV **non-splittable**.
 
 # %%
 I_, L_, D_, S_ = IntegerType(), LongType(), DoubleType(), StringType()
@@ -186,8 +184,8 @@ split_tbl = pd.DataFrame({"read": ["multiLine=True (correct for quoted line brea
 split_tbl
 
 # %% [markdown]
-# ## E2 · CSV vs Parquet (M3)
-# The same raw tracking file is written once as Parquet (columnar, snappy-compressed). Three queries the pipeline actually runs are then timed on both formats:
+# ## E2 · CSV vs Parquet
+# The same raw tracking file is written once as Parquet. Three queries the pipeline actually runs are then timed on both formats:
 # * **Q1 full scan** — count every frame;
 # * **Q2 two columns** — mean speed per player (only `nfl_id`, `s` are needed: Parquet reads just those column chunks = *column pruning*);
 # * **Q3 selective filter** — count snap events (`event = 'ball_snap'`: the filter is *pushed down* to the Parquet reader, which skips row groups using their min/max statistics).
@@ -209,7 +207,7 @@ for ln in pq_df.filter(F.col("event") == "ball_snap").select("nfl_id", "s")._jdf
     if "FileScan" in ln: print(ln.strip()[:400])
 
 # %% [markdown]
-# ## E3 · Partition pruning (M3 partition discovery)
+# ## E3 · Partition pruning
 # Notebook 01 writes the 12M in-game frames into `season=2023 / 2024 / 2025` folders. A query for one season then lists only that folder (`PartitionFilters` in the plan). Compared with the same data written as one unpartitioned table.
 
 # %%
@@ -224,8 +222,8 @@ for ln in part_df.filter(F.col("season") == 2025).select("s")._jdf.queryExecutio
     if "FileScan" in ln: print("PartitionFilters:", ln.split("PartitionFilters:")[1].split("]")[0] + "]")
 
 # %% [markdown]
-# ## E4 · Strong scaling: same work, more cores (M1 / M2)
-# Spark is restarted with `local[1]`, `local[2]`, … and three real workloads are timed:
+# ## E4 · Strong scaling
+# Spark is restarted with `local[1]`, `local[2]`, … and three workloads are timed:
 # * **W1 CSV scan + aggregate** (notebook 01): parse every raw tracking CSV, mean / max speed per player;
 # * **W2 window step** (notebook 04): snap alignment + window functions + per-snap aggregation over 12M frames (two shuffles);
 # * **W3 model fit** (notebook 06): Gradient-boosted trees on the DL pass-rush task.
@@ -345,8 +343,8 @@ ax.set_title(f"W1: scan {len(scan_files)} raw tracking CSV(s), aggregate per pla
 fig.tight_layout(); show(fig, "10_core_scaling.png")
 
 # %% [markdown]
-# ## E5 · Shuffle partitions and Adaptive Query Execution (M1: the split-size trade-off)
-# The window step (W2) shuffles 12M frames twice. `spark.sql.shuffle.partitions` sets how many reduce tasks receive them: too few → each task is large (less parallelism, possible spill), too many → scheduling overhead dominates ("more splits means less time per split, but the overhead of managing splits starts to dominate"). AQE (on by default since Spark 3.2) measures the shuffle at run time and coalesces small partitions.
+# ## E5 · Shuffle partitions and Adaptive Query Execution
+# The window step (W2) shuffles 12M frames twice. `spark.sql.shuffle.partitions` sets how many reduce tasks receive them: too few → each task is large (less parallelism, possible spill), too many → scheduling overhead dominates. AQE measures the shuffle at run time and coalesces small partitions.
 
 # %%
 SP = [MAXC, 4 * MAXC, 200, 2000] if not QUICK else [MAXC, 200]
@@ -362,7 +360,7 @@ e5 = pd.DataFrame([r for r in RESULTS if r["experiment"] == "E5"])
 e5[["variant", "seconds", "tasks", "shuffle_write_mb"]]
 
 # %% [markdown]
-# ## E6 · Caching a DataFrame that several actions reuse (M2 persist / cache)
+# ## E6 · Caching a DataFrame that several actions reuse
 # Spark recomputes a DataFrame's whole lineage for every action unless it is cached. Notebooks 03 and 04 compute frame-level kinematics once and then derive several summaries from them. Here: the snap-aligned frames (join + windows) followed by three summaries, without and with `cache()`.
 
 # %%
@@ -392,7 +390,7 @@ print(f"cached snap frames: {d.count():,} rows, {cached_mb:.0f} MB in executor m
 d.unpersist(blocking=True)
 
 # %% [markdown]
-# ## E7 · Broadcast join vs shuffle join (M2)
+# ## E7 · Broadcast join vs shuffle join
 # Joining 12M frames to the 239-row player table: a **broadcast hash join** ships the small table to every task (no shuffle of the big side); a **sort-merge join** shuffles and sorts both sides by `nfl_id`.
 
 # %%
@@ -407,7 +405,7 @@ for name, df_ in [("broadcast", frames.join(F.broadcast(lp), "nfl_id")), ("merge
     print(f"{name:<10} plan contains: {ops}")
 
 # %% [markdown]
-# ## E8 · Data skew and hot keys (M5)
+# ## E8 · Data skew and hot keys
 # Snaps are very unevenly spread over players: a starter has thousands of snaps, a backup a few dozen. Any operation keyed by **player alone** sends all of a starter's frames to one task (a hot spot); the pipeline instead keys frame-level work by **(game, play, player)**.
 # 1. Rows per partition after hash-partitioning by each key.
 # 2. The same player-level z-score of speed computed two ways: (a) a window over `partitionBy("nfl_id")` — one task per player's frames; (b) the two-stage remedy: `groupBy` (partial aggregation on every task, like a combiner) then a broadcast join back. Per-task durations come from the REST API.
@@ -464,7 +462,7 @@ ax.set_title("Per-task time (Spark REST API)", loc="left", fontsize=10); ax.lege
 fig.tight_layout(); show(fig, "10_skew.png")
 
 # %% [markdown]
-# ## E9 · RDD vs DataFrame (M2 / M3)
+# ## E9 · RDD vs DataFrame
 # The same per-player mean speed: with the RDD API every row is serialized into a Python worker and the lambdas run in Python; with the DataFrame API Catalyst plans it and the JVM runs it on columnar batches with partial aggregation.
 
 # %%
@@ -478,8 +476,8 @@ a = dict(rdd_fn()); b = {r[0]: r[1] for r in df_fn()}
 print("same answer:", all(abs(a[k] - b[k]) < 1e-9 for k in b))
 
 # %% [markdown]
-# ## E10 · Model tuning in parallel and sparse features (M6 / M8 / M9)
-# `CrossValidator(parallelism=k)` submits k (fold, setting) fits at once; each fit is itself distributed over the data partitions (data parallelism: tasks compute partial gradients on their rows, the driver combines them). Timed for a logistic-regression grid of 4 settings × 5 player-grouped folds on the DL pass-rush task. Then: how sparse the assembled feature vectors are (one-hot context columns).
+# ## E10 · Model tuning in parallel and sparse features
+# `CrossValidator(parallelism=k)` submits k (fold, setting) fits at once; each fit is itself distributed over the data partitions. Timed for a logistic-regression grid of 4 settings × 5 player-grouped folds on the DL pass-rush task. Then: how sparse the assembled feature vectors are (one-hot context columns).
 
 # %%
 dtask = load_task(spark); dtask.count()
@@ -501,7 +499,7 @@ sparse_tbl = pd.DataFrame({"feature vector length": [size], "mean non-zeros": [n
 sparse_tbl
 
 # %% [markdown]
-# ## E11 · Structured Streaming replay of the tracking frames (M11)
+# ## E11 · Structured Streaming replay of the tracking frames
 # Tracking data arrives as a 10 Hz stream during a game. Here the 2025 frames are cut into files by game (as if each game landed when it finished) and replayed through **Structured Streaming**: a file source reading 2 files per micro-batch, a running aggregation per position group (frames, mean speed, peak speed), the complete result kept in a memory sink. Spark reports each micro-batch's input rows and processing rate; the final streaming answer is checked against the batch answer.
 
 # %%
@@ -549,11 +547,10 @@ if STREAMING:
     display(live)
 
 # %% [markdown]
-# ## Summary: what each Spark choice is worth here
-# **Reading the numbers honestly.** Spark has a fixed cost per job (JVM, planning, scheduling tasks), so it does not win everywhere:
-# * On the **big steps** — 2+ GB of raw tracking CSV, 12M-frame window functions with two shuffles — the format, pruning, join, skew and core choices are worth multiples, and the same code runs unchanged on the full league tracking (all 22 players per snap, ~10× the linemen-only frames) or on a multi-node cluster.
-# * On the **small steps** — task tables of 15k–50k rows — a single-machine library would fit a model faster; there Spark's value is that the whole pipeline stays in one engine, with one set of Pipelines and player-grouped CV, and no hand-off between tools.
-# * Speedups flatten as cores grow (Amdahl): the serial share from the fit is the part no number of cores removes — driver work, Python ↔ JVM calls, small final stages.
+# ## Summary
+# * On the **big steps**, Spark has a clear advantage over a single-machine library.
+# * On the **small steps**, a single-machine library would fit a model faster. Spark does have value in that the whole pipeline stays in one engine and there is no hand-off between tools.
+# * Speedups flatten as cores increase
 
 # %%
 res = pd.DataFrame(RESULTS)

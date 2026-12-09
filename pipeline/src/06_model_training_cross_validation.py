@@ -1,25 +1,24 @@
 # %% [markdown]
-# # 06 · Model training with player-grouped cross-validation (all five tasks)
+# # 06 · Model training with player-grouped cross-validation
 # **DS 5110 Big Data Systems — Final Project: Trench Play (OL and DL)**
 #
-# **What this notebook does**
-# For every task from notebook 05 it trains the same ladder of **Spark ML Pipelines**, each tuned with `CrossValidator(foldCol="fold")`. The folds are player-grouped, so a player's snaps never sit in both the fitting and the scoring fold.
+# In this notebook, we took every task from notebook 05 and trained a series of **Spark ML Pipelines**, each tuned with `CrossValidator(foldCol="fold")`. The folds are grouped by player.
 #
-# | Model | Features (on top of pre-snap context) | Question it answers |
-# |---|---|---|
-# | `benchmark` | none | how far does the game situation alone go? |
-# | `first_step` | tracking first-step index | does **first-step quickness** add anything? |
-# | `lateral` | tracking lateral-agility index | does **lateral agility** add anything? |
-# | `burst` | tracking burst index | does **burst** add anything? |
-# | `traits` | all three tracking indices | the three traits together |
-# | `stopwatch` | the three stopwatch indices (+ missing flags) | the traditional equivalent |
-# | `traits_size` | three tracking + three stopwatch indices + weight, height, arm length | everything, linear |
-# | `rf` | same as `traits_size` | non-linear: Random Forest |
-# | `gbt` | same as `traits_size` | non-linear: Gradient-Boosted Trees |
+# | Model | Features (on top of pre-snap context) 
+# |---|---|
+# | `benchmark` | none |
+# | `first_step` | tracking first-step index
+# | `lateral` | tracking lateral-agility index
+# | `burst` | tracking burst inde
+# | `traits` | all three tracking indices
+# | `stopwatch` | the three stopwatch indices (+ missing flags)
+# | `traits_size` | three tracking + three stopwatch indices + weight, height, arm length
+# | `rf` | same as `traits_size`
+# | `gbt` | same as `traits_size`
 #
-# Linear models are logistic regression (classification) or linear regression (regression). Trees are made **player-robust** with at least 500–2,000 snaps per leaf, so a leaf cannot single out one player. With only ~50 training players per group, a handful of compact trait indices is the main defence against memorising individuals.
+# The linear models are logistic regression (classification) or linear regression (regression). The trees are made with at least 500–2,000 snaps per leaf, so a leaf cannot single out one player.
 #
-# Selection metric: AUROC (classification) or R² (regression). The best setting is refitted on all training players and saved.
+# For selection metric, we used AUROC (classification) or R² (regression). The best setting was refitted on all training players and saved.
 #
 # **Inputs:** `processed/task_*.parquet`, `outputs/feature_sets.json`.  **Outputs:** `outputs/models/<task>/<model>/`, `outputs/tables/06_cv_results.csv`, `outputs/tables/06_cv_summary.csv`.
 #

@@ -1,9 +1,8 @@
 # %% [markdown]
-# # 05 · Dataset preparation and splitting (five modeling tasks)
+# # 05 · Dataset preparation and splitting
 # **DS 5110 Big Data Systems — Final Project: Trench Play (OL and DL)**
 #
-# **What this notebook does**
-# Builds one modeling table per task, all at the **snap level** (one row = one lineman on one regular-season snap):
+# In this notebook we built one modeling table per task at the **snap level** (each row is one lineman on one regular-season snap):
 #
 # | Task | Group | Rows | Target | Type |
 # |---|---|---|---|---|
@@ -13,12 +12,12 @@
 # | `ol_pressure_prob` | OL | same snaps | peak pressure probability allowed (0–1) | regression |
 # | `ol_run` | OL | run snaps where the lineman is at the point of attack (credit 0.5 or 1, notebook 04) | run success (EPA > 0) | classification |
 #
-# Features (all known before the snap, or measured at the Combine):
-# * **context**: down, distance, field position, clock, score margin and win probability from the player's team's side, formation, receiver alignment, where he lined up, home/away, NFL experience; for `ol_run` also the run gap, his slot (LT … RT) and his credit;
+# Features:
+# * **context**: down, distance, field position, clock, score margin and win probability from the player's team's side, formation, receiver alignment, where he lined up, home/away, NFL experience; for `ol_run` also the run gap, his slot, and his credit attribution;
 # * **trait indices** from notebook 03: tracking (`trk_*`), stopwatch (`sw_*`) and size-adjusted (`adj_*`) first step, lateral agility and burst;
 # * **size**: weight, height, arm length.
 #
-# **Splits (by player, shared by every task of a group):** test = 2025 class; validation = 20% of 2023–24 players, stratified by draft year and position; train = the rest, with a player-grouped `fold` (0–4). Class weights are computed on the training rows only. Body-size features are winsorized at the 1st / 99th percentile of training players.
+# **Splits:** test = 2025 class; validation = 20% of 2023–24 players, stratified by draft year and position; train = all other players, with a player-grouped `fold` (0–4). Class weights are computed on the training rows only. Body-size features are winsorized at the 1st / 99th percentile of training players.
 #
 # **Inputs:** notebooks 01, 03, 04 outputs.  **Outputs:** `processed/task_<name>.parquet`, `outputs/feature_sets.json`, `outputs/tables/05_*.csv`.
 
@@ -104,9 +103,8 @@ pl = pl.withColumn("pos_group", F.when(F.col("line_group") == "DL",
                                        F.when(F.col("nfl_position").isin("DE", "OLB"), "edge").otherwise("interior"))
                                  .otherwise(F.coalesce(F.col("nfl_position"), F.lit("OL"))))
 
-# Player split, all in Spark: within each stratum (group × draft year × position group) players are put in a
-# reproducible random order (a seeded hash of the player id, so it does not depend on partitioning or core count);
-# the first 20% are validation, the rest are dealt round-robin into 5 folds.
+# random order by player_id, seeded
+# first 20% go to validation and the rest go to the five folds
 is_test = F.col("draft_year") == C.TEST_DRAFT_CLASS
 strat = Window.partitionBy("line_group", "draft_year", "pos_group").orderBy(F.xxhash64("nfl_id", F.lit(C.SEED)))
 pl = (pl.withColumn("_rn", F.when(~is_test, F.row_number().over(strat)))
@@ -115,7 +113,7 @@ pl = (pl.withColumn("_rn", F.when(~is_test, F.row_number().over(strat)))
         .withColumn("split", F.when(is_test, "test").when(F.col("_rn") <= F.col("_nval"), "validation").otherwise("train"))
         .withColumn("fold", F.when(F.col("split") == "train", (F.col("_rn") - F.col("_nval") - 1) % C.N_FOLDS).otherwise(-1))
         .drop("_rn", "_n", "_nval"))
-# winsorize body size at the 1st / 99th percentile of training players (exact percentiles, in Spark)
+# winsorize body size at the 1st / 99th percentile of training players
 q = pl.filter(F.col("split") == "train").agg(*[F.percentile(c, [0.01, 0.99]).alias(c) for c in SIZE]).first()
 for c in SIZE:
     lo, hi = q[c]

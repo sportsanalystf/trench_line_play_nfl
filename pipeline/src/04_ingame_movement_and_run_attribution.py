@@ -2,10 +2,10 @@
 # # 04 · In-game movement, lineman side and run-gap attribution
 # **DS 5110 Big Data Systems — Final Project: Trench Play (OL and DL)**
 #
-# **What this notebook does**
-# 1. **In-game movement** from 10 Hz NFL tracking, measured from the `ball_snap` frame of every OL and DL snap: first step (`g_t_1yd`, `g_s05`), burst (`g_s10`, `g_d10`) and lateral movement (`g_lat_max` = peak sideways speed in the first 1.5 s). These are the in-game counterparts of the Combine traits, used for the **translation check** (never as model inputs: they happen after the snap).
-# 2. **Lineman side.** The data only says T / G / C. The ball is always spotted between the hash marks (y = 23.58–29.75), so a guard or tackle lined up clearly outside the hashes must be on the side of the ball he is on. Combined with the offense's direction, that gives **left or right** on those snaps; every other snap takes the player's majority side for that season and position.
-# 3. **Run-gap attribution.** The play-by-play text records where each run went ("left guard", "up the middle", "right end", …). That is where the ball carrier actually went, so a cutback is credited to the gap he cut to, which is the closest lineman to where the run happened. Credit: **1.0** to the lineman at the gap, **0.5** to the adjacent lineman, **0** (away) otherwise.
+# In this notebook we:
+# 1. Built **in-game movement** from the 10 Hz NFL game tracking data. We measured first step (`g_t_1yd`, `g_s05`), burst (`g_s10`, `g_d10`) and lateral movement (`g_lat_max` = peak sideways speed in the first 1.5 s) starting from the snap of the ball. These are the in-game counterparts of the Combine traits.
+# 2. We deciphered what side of the ball offensive lineman were on since the data only specifies position. The ball is always spotted between the hash marks (y = 23.58–29.75), so a guard or tackle lined up clearly outside a given hash must be on that side of the ball. If we were unable to tell what side a player is on through this method, we used the player's majority side from the season.
+# 3. We came up with **Run-gap attribution.** The play-by-play text records where each run went ("left guard", "up the middle", "right end", …). This tells us the gap the RB hit, which also gives us the closest lineman to where the run happened. We credited: **1.0** to the lineman at the gap, **0.5** to the adjacent lineman, **0** (away) otherwise.
 #
 # | Gap in play-by-play | Full credit (1.0) | Half credit (0.5) |
 # |---|---|---|
@@ -14,7 +14,7 @@
 # | left / right tackle | LT / RT | LG / RG |
 # | left / right end | none (edge: TE / back) | LT / RT |
 #
-# Run success = EPA > 0 on the play (the standard "successful play" definition).
+# For run success, we used EPA > 0 on the play which is the standard "successful play" definition in NFL circles.
 #
 # **Inputs:** `processed/line_player_play.parquet`, `processed/line_game_tracking.parquet`, `processed/trait_indices.parquet`, `processed/line_players.parquet`
 # **Outputs:** `processed/ingame_snaps.parquet`, `processed/ol_side_majority.parquet`, `outputs/tables/04_*.csv`, `outputs/figures/04_*.png`
@@ -143,8 +143,8 @@ snaps = spark.read.parquet(C.p("ingame_snaps.parquet"))
 print(f"in-game rows: {snaps.count():,}")
 
 # %% [markdown]
-# ## 5. Translation check: do Combine traits show up in NFL movement?
-# Player-level means of the in-game counterparts (players with 50+ snaps of that type), against the Combine trait index. DL use pass-rush snaps (rows with a recorded get-off); OL use pass-block snaps and run snaps separately.
+# ## 5. Do Combine traits show up in NFL movement?
+# Looks at player-level means of the in-game counterparts (using players with 50+ snaps of that type), against the Combine trait index. For DL we used pass-rush snaps (rows with a recorded get-off). For OL we used pass-block snaps and run snaps separately.
 
 # %%
 rush_keys = plays.filter((F.col("line_group") == "DL") & F.col("player_get_off").isNotNull() & (F.col("play_type") == "pass")).select(*key)

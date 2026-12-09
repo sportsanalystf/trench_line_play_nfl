@@ -2,13 +2,12 @@
 # # 02 · Dataset, EDA and data-quality assessment
 # **DS 5110 Big Data Systems — Final Project: Trench Play (OL and DL)**
 #
-# **What this notebook does**
-# 1. **Data dictionary**: source tables (grain, key, size) and every column the project uses, with its role.
-# 2. **Analysis populations** for the three outcomes: DL pass rush, OL pass blocking, OL run blocking.
-# 3. **Descriptive statistics**: Combine measurables by group, outcome rates, snaps per player.
-# 4. **Data-quality assessment**: missing stopwatch results, drill-name inconsistency, the unreliable `dis` column, unsigned acceleration, row count vs documentation, season labelling, run-gap coverage, missing lineman side.
-# 5. **Visualizations** saved to `outputs/figures/02_*.png`.
-# 6. **Whole-release view** (team EDA by Isaac Marr): size of the full data set by season and season type, Combine drill coverage for every position, the lineman drills, how many players have enough snaps, DL get-off by alignment, and a first look at the 10-yard split against get-off.
+# In this notebook, we:
+# 1. Established a **data dictionary** with source tables and info about our columns and their purpose.
+# 2. Came up with **analysis populations** for our three target outcomes: DL pass rush, OL pass blocking, OL run blocking.
+# 3. Generated **descriptive statistics** including combine measurables by group, outcome rates, and snaps per player.
+# 4. Performed a **data-quality assessment** and found missing stopwatch results, drill-name inconsistency, discrepancies in distance tracking, and other potential problems.
+# 5. Performed **initial EDA** and created visualizations (saved to `outputs/figures/02_*.png`).
 #
 # Sections 1–5 use notebook 01 outputs; section 6 reads the raw CSVs. **Outputs:** `outputs/tables/02_*.csv`, `outputs/figures/02_*.png`.
 
@@ -233,16 +232,14 @@ ax.set_title("Combine 'dis' is a squared distance", fontweight="bold", fontsize=
 fig.tight_layout(); fig.savefig(C.FIG_DIR / "02_dis_quality_check.png", bbox_inches="tight"); plt.show()
 
 # %% [markdown]
-# ## 6. Whole-release view (team EDA by Isaac Marr)
-# Sections 1–5 describe the 239 linemen. Isaac's exploration first looked at the **whole release** and then narrowed to the linemen; it is reproduced here from the raw CSVs (explicit schemas, as in his `Data_Loading` notebook), so the report can describe the full data before the cohort filter.
-# ### 6a. Size of the release by season and season type
+# ## 6. Additional EDA
+# ### 6a. Size of the data by season and season type
 
 # %%
 games_raw = spark.read.csv(C.raw("games.csv"), header=True, nullValue="NA",
                            schema="game_id LONG, game_key INT, season INT, season_type STRING, week INT, home_team_abbr STRING, visitor_team_abbr STRING")
 gt_raw = spark.read.csv(C.game_tracking_files(), header=True, nullValue="NA",
                         schema="game_id LONG, play_id INT, nfl_id INT, time STRING, x DOUBLE, y DOUBLE, s DOUBLE, a DOUBLE, dis DOUBLE, o DOUBLE, dir DOUBLE, event STRING")
-# player_play: read every column as text (no inferSchema pass) and cast only what is needed
 pp_raw = (spark.read.option("header", True).option("nullValue", "NA").option("multiLine", True).option("escape", '"')
           .csv(C.raw("player_play.csv"))
           .select(F.col("game_id").cast("long"), F.col("play_id").cast("int"), F.col("nfl_id").cast("int"),
@@ -259,8 +256,7 @@ print(f"regular + post season: {regpost.tracking_frames:,.0f} frames, {regpost.p
 release
 
 # %% [markdown]
-# ### 6b. Combine tracking: what was tracked, for whom
-# The Combine file also tracks the **ball** (only in the WR / TE route drills, so it cannot time a lineman's reaction to the snap). Players are grouped by the drill family they ran.
+# ### 6b. Combine tracking: what drills go with wich positions?
 
 # %%
 ct_raw = spark.read.csv(C.raw("combine_tracking.csv"), header=True, nullValue="NA",
@@ -280,7 +276,7 @@ coverage.to_csv(C.TABLE_DIR / "02_drill_coverage.csv", index=False)
 coverage
 
 # %%
-# the lineman drills, by name: players and attempts (PASS_PRO-MIRROR vs PASS_PRO_MIRROR is the naming inconsistency of section 4)
+# finding the lineman drills (found a naming inconsistency between PASS_PRO-MIRROR vs PASS_PRO_MIRROR)
 lineman_drills = (ctp.filter(F.col("drill_type").isin("SKILL_DRILLS_OL", "SKILL_DRILLS_DL"))
                      .groupBy("drill_type", "drill_name").agg(F.countDistinct("nfl_id").alias("players"),
                                                              F.countDistinct("event_id").alias("attempts"))
@@ -290,7 +286,7 @@ lineman_drills
 
 # %% [markdown]
 # ### 6c. How many players have enough NFL snaps?
-# Regular + post season. Pass-block snaps = rows with a `pressure_allowed` value; rush snaps = rows with a `player_get_off` value. The thresholds show how many players a player-level analysis can use.
+# Looked at regular + post season. Pass-block snaps = rows with a `pressure_allowed` value; rush snaps = rows with a `player_get_off` value. The thresholds show how many players a player-level analysis can use.
 
 # %%
 rp = pp_raw.join(g.filter(F.col("season_type").isin("REG", "POST")), "game_id")
@@ -311,8 +307,8 @@ thresholds.to_csv(C.TABLE_DIR / "02_snap_thresholds.csv", index=False)
 thresholds
 
 # %% [markdown]
-# ### 6d. DL get-off by alignment, and a first look at the 10-yard split
-# Get-off = time for a rusher to cross the line after the snap. Edge rushers and interior linemen have different distributions, so later analyses keep alignment (or the share of edge snaps) as context. Isaac's first scatter, the 10-yard split against a player's average get-off, is the starting point of the player-level analysis in notebook 07b.
+# ### 6d. DL get-off by alignment
+# Get-off = time for a rusher to cross the line after the snap.
 
 # %%
 dl_ids = cpos.filter(F.col("combine_position") == "DL").select("nfl_id")

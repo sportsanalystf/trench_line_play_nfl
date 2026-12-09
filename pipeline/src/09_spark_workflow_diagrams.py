@@ -1,18 +1,15 @@
 # %% [markdown]
-# # 09 · Spark workflow diagrams: how the analysis runs
+# # 09 · Spark workflow diagrams
 # **DS 5110 Big Data Systems — Final Project: Trench Play (OL and DL)**
 #
-# **What this notebook does**
-# Draws four diagrams of how the project's data moves through Spark, annotated with this run's real row counts, file counts and partition counts:
+# In this notebook, we dre four diagrams to show how the project's data moves through Spark
 #
-# | Figure | Shows | Course module |
-# |---|---|---|
-# | `09_pipeline_flowchart.png` | End-to-end data flow: 9 raw CSVs → Parquet → Combine traits / in-game movement → 5 task tables → ML Pipelines + CV → evaluation, with rows at each step and the Spark operations used | M1 big-data processing steps, M3 ingestion |
-# | `09_spark_architecture_rivanna.png` | How the job runs on Rivanna: Slurm node → driver JVM (Catalyst, DAG scheduler) → task slots on every core; Parquet on scratch; and how the same code maps to a multi-node cluster | M2 driver / executors / cluster manager |
-# | `09_spark_stages_shuffle.png` | One heavy step (in-game snap metrics, notebook 04) as Spark actually runs it: file partitions → tasks → shuffle (`Exchange`) → stage boundary → window functions → aggregation, i.e. map → shuffle → reduce | M1 MapReduce, M2 DAG / lazy evaluation |
-# | `09_ml_pipeline_cv.png` | The Spark ML Pipeline stages, the model ladder and player-grouped `CrossValidator` with parallel fits | M6 / M8 MLlib pipelines, model tuning |
-#
-# The partition counts and the physical plan of the notebook-04 step are read from Spark itself (`explain`), not typed in. Notebook 10 measures what each of these design choices buys in run time.
+# | Figure | Shows |
+# |---|---|
+# | `09_pipeline_flowchart.png` | End-to-end data flow |
+# | `09_spark_architecture_rivanna.png` | How the job runs on Rivanna
+# | `09_spark_stages_shuffle.png` | How Spark runs a particularly intense step (the in-game snap metrics from notebook 04)
+# | `09_ml_pipeline_cv.png` | The Spark ML Pipeline stages
 #
 # **Inputs:** `processed/*.parquet` (notebooks 01–05), `outputs/tables/01_ingest_log.csv`, `05_task_summary.csv`, `06_cv_results.csv` (optional).
 # **Outputs:** `outputs/figures/09_*.png`, `outputs/tables/09_physical_plan_snap_metrics.txt`.
@@ -36,7 +33,6 @@ spark = C.get_spark("09_diagrams")
 CORES = spark.sparkContext.defaultParallelism
 print("Spark", spark.version, "| task slots (cores):", CORES)
 
-# palette (categorical slots in fixed order) and inks
 BLUE, ORANGE, AQUA, YELLOW, MAGENTA, GREEN, VIOLET, RED = ("#257de0", "#f47230", "#00b894", "#f2a600",
                                                            "#ee7fac", "#008a17", "#6a4ce2", "#ec4647")
 INK, INK2, GRID = "#191919", "#666666", "#d9d9d9"
@@ -45,7 +41,7 @@ TINT = {BLUE: "#e6f0fc", ORANGE: "#fdeee6", AQUA: "#e0f6f1", YELLOW: "#fdf4df", 
 plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 9, "figure.dpi": 110, "savefig.dpi": 200})
 
 # %% [markdown]
-# ## 0. Real numbers from this run
+# ## 0. Numbers from this run
 # Row counts come from the notebook 01 ingest log and the notebook 05 task summary; file and partition counts come from Spark reading the Parquet tables.
 
 # %%
@@ -228,8 +224,8 @@ for i, (c, t) in enumerate([(ORANGE, "Combine branch"), (BLUE, "NFL game branch"
 save(fig, "09_pipeline_flowchart.png")
 
 # %% [markdown]
-# ## 3. How the job runs on Rivanna (driver, executors, task slots)
-# On one Rivanna node Spark runs in **local mode**: the driver and a single executor share one JVM, and every core is a task slot. The right panel shows how the same notebooks would map onto a multi-node cluster (the course's driver / cluster-manager / executor picture): no code changes, only `master` and the executor settings.
+# ## 3. How the job runs on Rivanna
+# On one Rivanna node, Spark runs in **local mode**: the driver and a single executor share one JVM, and every core is a task slot. The right panel shows how the same notebooks would map onto a multi-node cluster
 
 # %%
 slots = int(os.environ.get("SLURM_CPUS_PER_TASK", 16))
@@ -302,8 +298,8 @@ ax.text(0.665, 0.335, "• data partitions are spread over the\n  executors; a s
 save(fig, "09_spark_architecture_rivanna.png")
 
 # %% [markdown]
-# ## 4. One heavy step as Spark runs it: stages and the shuffle
-# The core of notebook 04 is: find each player's snap frame, align every frame to it, and compute speed and movement metrics with window functions, then reduce to one row per lineman-snap. Below, Spark plans the same computation; the diagram is drawn from the operators in its physical plan.
+# ## 4. One intense action
+# In notebook 04, we found each player's snap frame, aligned every frame to it, and computed speed and movement metrics with window functions, then reduced to one row per lineman-snap. This graphic shows how Spark ran these actions.
 
 # %%
 gt = spark.read.parquet(C.p("line_game_tracking.parquet"))

@@ -2,8 +2,7 @@
 # # 03 · Combine trait features: first-step quickness, lateral agility, burst
 # **DS 5110 Big Data Systems — Final Project: Trench Play (OL and DL)**
 #
-# **What this notebook does**
-# Turns 10 Hz Combine drill tracking into three movement traits for every OL and DL prospect:
+# In this notebook, we turned the 10 Hz Combine drill tracking into three movement traits for every OL and DL prospect:
 #
 # | Trait | Per-attempt metrics (from tracking) | Drills used (see `config.TRAIT_DRILLS`) |
 # |---|---|---|
@@ -12,10 +11,10 @@
 # | **Burst** | `acc_peak` = peak signed acceleration in the first 1.5 s; `s10` = speed at 1.0 s; `d10` = ground covered in the first 1.0 s | OL: pull drills, screen, 40 · DL: pass-rush, run-and-club, hoop, 40 |
 #
 # Steps:
-# 1. Frame-level kinematics with Spark window functions (smoothed speed, **signed** acceleration, displacement from the start point, reversal detection).
-# 2. Attempt-level metrics → each player's **best attempt** per drill.
-# 3. **Trait indices**: within each position group, every drill × metric is z-scored (oriented so higher = better) using **2023–24 players only** (the 2025 test class never informs the scaling). Each trait index = mean of the player's available z-scores.
-# 4. Matching **stopwatch indices** from 10-yard split (first step), shuttle + 3-cone (lateral), broad + vertical + 40 (burst), and **size-adjusted** trait indices (residual after body weight).
+# 1. We created frame-level kinematics with Spark window functions (smoothed speed, **signed** acceleration, displacement from the start point, reversal detection).
+# 2. We built attempt-level metrics using each player's **best attempt** per drill.
+# 3. We created **trait indices**: within each position group, every drill × metric is z-scored (oriented so higher = better) using **2023–24 players only**. Each trait index is the mean of the player's available z-scores.
+# 4. We matched **stopwatch indices** from 10-yard split (first step), shuttle + 3-cone (lateral), broad + vertical + 40 (burst), and **size-adjusted** trait indices (residual after body weight).
 #
 # **Inputs:** `processed/combine_tracking.parquet`, `processed/line_players.parquet`
 # **Outputs:** `processed/trait_attempts.parquet`, `processed/trait_drill_best.parquet`, `processed/trait_indices.parquet`, `outputs/tables/03_*.csv`, `outputs/figures/03_*.png`
@@ -43,7 +42,7 @@ print(f"frames in trait drills: {ct.count():,}")
 # %% [markdown]
 # ## 1. Frame-level kinematics
 # Within each attempt (`event_id`, ordered by time):
-# * `s_sm` = 3-frame centred mean of speed; `a_tan` = centred difference of `s_sm` (**signed**: + speeding up, − braking; the raw `a` column is an unsigned magnitude).
+# * `s_sm` = 3-frame centered mean of speed; `a_tan` = centered difference of `s_sm` (**signed**: + speeding up, − braking; the raw `a` column is an unsigned magnitude).
 # * **Onset** = first frame with `s_sm` > 0.5 yd/s; `t_rel` = seconds since onset; `disp` = straight-line distance from the onset position.
 # * **Reversal**: the path over the previous 0.4 s and the next 0.4 s both exceed 0.3 yd and point more than 120° apart. Consecutive flagged frames are one reversal, anchored at its slowest frame.
 
@@ -119,7 +118,7 @@ summ.to_csv(C.TABLE_DIR / "03_attempt_metric_medians.csv", index=False)
 summ
 
 # %% [markdown]
-# ## 3. Best attempt per player × drill × metric
+# ## 3. Best attempt by player, drill, and metric
 # Best = minimum for "lower is better" metrics (`t_1yd`, `t_2yd`, `rev_time`, `rev_brake`), maximum otherwise. Only the drill × metric pairs assigned to a trait in `config.py` are kept.
 
 # %%
@@ -139,7 +138,7 @@ comp = (spark.createDataFrame(rows, "line_group string, trait string, drill_name
 best = spark.read.parquet(C.p("trait_drill_best.parquet"))
 metrics = list(metric_sign)
 unpivot = "stack({}, {}) as (metric, value)".format(len(metrics), ", ".join(f"'{m}', cast({m} as double)" for m in metrics))
-long = (best.select("nfl_id", "line_group", "draft_year", "drill_name", F.expr(unpivot))       # wide → long, in Spark
+long = (best.select("nfl_id", "line_group", "draft_year", "drill_name", F.expr(unpivot))    
             .filter(F.col("value").isNotNull())
             .join(F.broadcast(comp), ["line_group", "drill_name", "metric"]))
 print("trait components with data:", long.select("component").distinct().count())
@@ -169,8 +168,8 @@ keep_pd.pivot(index="component", columns="line_group", values="coverage").round(
 
 # %% [markdown]
 # ## 5. Stopwatch indices and size-adjusted trait indices
-# * **Stopwatch indices**: the same z-score recipe applied to the traditional drill each trait is usually judged by.
-# * **Size-adjusted** (`adj_*`): the residual of each tracking trait index after a linear fit on body weight within the position group (fitted on 2023–24 players). It separates "moves well for his size" from "is light".
+# * **Stopwatch indices** use the same z-score method from earlier applied to the traditional drill each trait is usually judged by.
+# * **Size-adjusted** (`adj_*`) is the residual of each tracking trait index after a linear fit on body weight within the position group (fitted on 2023–24 players).
 
 # %%
 sw_cols = sorted({c for parts in C.TRAD_TRAITS.values() for c in parts})
@@ -184,7 +183,7 @@ for trait, parts in C.TRAD_TRAITS.items():
     tot = sum(F.coalesce(zz, F.lit(0.0)) for zz in zs)
     pl = pl.withColumn(f"sw_{trait}", F.when(n_ok > 0, tot / n_ok))             # mean of the available drills
 out = pl.join(idx, ["nfl_id", "line_group"], "left")
-# size adjustment: least-squares line trk ~ weight per group on 2023-24 players, residual for everyone
+# size adjustment
 fit_aggs = []
 for t in C.TRAITS:
     ok = is_fit & F.col(f"trk_{t}").isNotNull() & F.col("combine_weight").isNotNull()
@@ -207,8 +206,8 @@ cov.to_csv(C.TABLE_DIR / "03_index_coverage.csv", index=False)
 print("share of players with each index:"); cov
 
 # %% [markdown]
-# ## 6. How the traits relate to each other, to size and to the stopwatch
-# Spearman correlations within each position group. High tracking-vs-stopwatch correlation means tracking re-measures the stopwatch; low means it adds a different view.
+# ## 6. How the traits relate to each other, to size, and to the stopwatch metrics
+# Spearman correlations within each position group.
 
 # %%
 tw = ti.join(players.select("nfl_id", "combine_weight", "nfl_position"), "nfl_id")
